@@ -1,0 +1,1172 @@
+import { usePage } from '@inertiajs/react';
+import {
+    Check,
+    Columns2,
+    Copy,
+    ExternalLink,
+    Heart,
+    Lock,
+    MessageCircle,
+    Plus,
+    RefreshCw,
+    Scale,
+    Send,
+    Share2,
+    ShoppingBag,
+    Sparkles,
+    Users,
+    X,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import VoiceRecorder from '@/components/VoiceRecorder';
+import { initEcho } from '@/lib/echo';
+import { displayPrice, shopRequest, type ShopBrand } from '@/lib/showroom';
+import type { SharedPageProps } from '@/types/curate';
+
+export interface FloorMessageItem {
+    id: number;
+    sender_type: 'customer' | 'salesman';
+    sender_label: string;
+    body: string;
+    created_at: string | null;
+    product: {
+        code: string;
+        name: string;
+        colour: string | null;
+        price_inr: number;
+        photo_url: string;
+    } | null;
+}
+
+export interface CircleComparisonOption {
+    label: string;
+    code: string;
+    name: string;
+    price_inr: number;
+    image_url: string;
+    product_url: string;
+}
+
+export interface SessionPreviewOption {
+    id: string;
+    product_code: string;
+    product_name: string;
+    price_inr: number;
+    image_url: string;
+}
+
+export interface CircleMessageItem {
+    id: number;
+    sender_type: 'customer' | 'guest';
+    sender_name: string;
+    body: string;
+    audio_url?: string | null;
+    duration_seconds?: number | null;
+    transcript?: string | null;
+    translated_text?: string | null;
+    audio_locale?: string | null;
+    vote_value: string | null;
+    reactions: Record<string, number>;
+    comparison_items?: CircleComparisonOption[];
+    comparison_votes?: Record<string, string[]>;
+    created_at: string | null;
+    product: {
+        code: string;
+        name: string;
+        colour: string | null;
+        price_inr: number;
+        photo_url: string;
+        url: string;
+    } | null;
+    preview_image_url: string | null;
+}
+
+export interface CircleRoomItem {
+    id: string;
+    room_type: 'group' | 'direct';
+    name: string;
+    invite_url: string;
+    participants: string[];
+    messages: CircleMessageItem[];
+}
+
+export interface CircleSummaryItem {
+    id: number;
+    scope_type: 'all_rooms' | 'single_room';
+    room_id: string | null;
+    room_name: string;
+    summary_text: string;
+    explicit_votes: { love?: number; like?: number; maybe?: number; no?: number } | null;
+    inferred_sentiment: { overall_sentiment?: string } | null;
+    highlights: string[];
+    message_count: number;
+    created_at: string | null;
+}
+
+export interface CircleStatePayload {
+    rooms: CircleRoomItem[];
+    summaries: CircleSummaryItem[];
+}
+
+export interface ShowroomVisitChatContext {
+    customer_code: string;
+    liked_codes: string[];
+    cart_codes: string[];
+    messages?: FloorMessageItem[];
+}
+
+interface ShowroomChatDockProps {
+    shop: ShopBrand;
+    visit: ShowroomVisitChatContext;
+    open: boolean;
+    onClose: () => void;
+    currentProduct?: {
+        code: string;
+        name: string;
+        price_inr: number;
+    } | null;
+    currentPreviewId?: string | null;
+    sessionPreviews?: SessionPreviewOption[];
+    initialCircle?: CircleStatePayload | null;
+    preferredTab?: 'owner' | 'circle';
+    preferredRoomType?: 'group' | 'direct';
+    preferredFocusKey?: number;
+    onToggleProduct?: (code: string, action: 'like' | 'cart') => Promise<void> | void;
+    onFloorSync?: (messages: FloorMessageItem[], visitState: unknown) => void;
+}
+
+const QUICK_EMOJIS = ['❤️', '👍', '🤔', '👎', '✨'] as const;
+
+export default function ShowroomChatDock({
+    shop,
+    visit,
+    open,
+    onClose,
+    currentProduct = null,
+    currentPreviewId = null,
+    sessionPreviews = [],
+    initialCircle = null,
+    preferredTab = 'owner',
+    preferredRoomType = 'group',
+    preferredFocusKey = 0,
+    onToggleProduct,
+    onFloorSync,
+}: ShowroomChatDockProps) {
+    const { props: shared } = usePage<SharedPageProps>();
+    const [activeTab, setActiveTab] = useState<'owner' | 'circle'>(preferredTab);
+    const [dualView, setDualView] = useState(false);
+
+    // Chat 1: Owner & Salesman Floor Staff
+    const [floorMessages, setFloorMessages] = useState<FloorMessageItem[]>(visit.messages ?? []);
+    const [floorInput, setFloorInput] = useState('');
+    const [floorSending, setFloorSending] = useState(false);
+
+    // Chat 2: Family Group + 1-on-1 Side Chat
+    const [rooms, setRooms] = useState<CircleRoomItem[]>(initialCircle?.rooms ?? []);
+    const [summaries, setSummaries] = useState<CircleSummaryItem[]>(initialCircle?.summaries ?? []);
+    const [selectedRoomId, setSelectedRoomId] = useState<string>(initialCircle?.rooms[0]?.id ?? '');
+    const [circleLoading, setCircleLoading] = useState(false);
+    const [circleInput, setCircleInput] = useState('');
+    const [circleSending, setCircleSending] = useState(false);
+    const [voiceLocale, setVoiceLocale] = useState<'en' | 'hi' | 'ta' | 'te' | 'gu' | 'mr' | 'bn'>('hi');
+    const [comparingOpen, setComparingOpen] = useState(false);
+    const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
+    const [compareTitle, setCompareTitle] = useState('');
+    const [creatingRoom, setCreatingRoom] = useState(false);
+    const [newRoomName, setNewRoomName] = useState('');
+    const [newRoomType, setNewRoomType] = useState<'group' | 'direct'>('direct');
+    const [copiedId, setCopiedId] = useState<string | null>(null);
+    const [summarizing, setSummarizing] = useState(false);
+    const [circleError, setCircleError] = useState('');
+    const inviteInputRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        if (visit.messages) {
+            setFloorMessages(visit.messages);
+        }
+    }, [visit.messages]);
+
+    useEffect(() => {
+        if (!initialCircle) return;
+        setRooms(initialCircle.rooms);
+        setSummaries(initialCircle.summaries);
+        setSelectedRoomId((prev) => {
+            if (prev && initialCircle.rooms.some((r) => r.id === prev)) return prev;
+            const preferred = initialCircle.rooms.find((r) => r.room_type === preferredRoomType);
+            return preferred?.id ?? initialCircle.rooms[0]?.id ?? '';
+        });
+    }, [initialCircle, preferredRoomType]);
+
+    useEffect(() => {
+        if (preferredFocusKey === 0) return;
+        setActiveTab(preferredTab);
+        if (preferredTab === 'circle') {
+            setSelectedRoomId((prev) => {
+                const match = rooms.find((r) => r.room_type === preferredRoomType);
+                return match?.id ?? prev ?? rooms[0]?.id ?? '';
+            });
+        }
+    }, [preferredFocusKey, preferredTab, preferredRoomType, rooms]);
+
+    const syncAll = useCallback(async () => {
+        setCircleLoading(true);
+        const [floorResult, circleResult] = await Promise.allSettled([
+            shopRequest<{ messages: FloorMessageItem[]; customer_visit: unknown }>(`/s/${shop.slug}/chat`),
+            shopRequest<CircleStatePayload>(`/s/${shop.slug}/circle`),
+        ]);
+
+        if (floorResult.status === 'fulfilled') {
+            setFloorMessages(floorResult.value.messages);
+            onFloorSync?.(floorResult.value.messages, floorResult.value.customer_visit);
+        }
+
+        if (circleResult.status === 'fulfilled') {
+            setRooms(circleResult.value.rooms);
+            setSummaries(circleResult.value.summaries);
+            setCircleError('');
+            setSelectedRoomId((prev) =>
+                prev && circleResult.value.rooms.some((r) => r.id === prev)
+                    ? prev
+                    : (circleResult.value.rooms[0]?.id ?? ''),
+            );
+        } else {
+            setCircleError(
+                circleResult.reason instanceof Error
+                    ? circleResult.reason.message
+                    : 'Could not load family & 1-on-1 chat rooms.',
+            );
+        }
+        setCircleLoading(false);
+    }, [shop.slug, onFloorSync]);
+
+    useEffect(() => {
+        if (!open) return;
+
+        void syncAll();
+        const timer = window.setInterval(() => {
+            void syncAll();
+        }, 4000);
+
+        const echo = shared.reverb?.enabled ? initEcho(shared.reverb) : undefined;
+        const floorChannel = `shop-visit.${shop.slug}.${visit.customer_code}`;
+        const roomChannel = selectedRoomId ? `circle-room.${selectedRoomId}` : '';
+
+        if (echo) {
+            echo.channel(floorChannel).listen('.floor.updated', () => void syncAll());
+            if (roomChannel) {
+                echo.channel(roomChannel).listen('.circle.updated', () => void syncAll());
+            }
+        }
+
+        return () => {
+            window.clearInterval(timer);
+            if (echo) {
+                echo.leaveChannel(floorChannel);
+                if (roomChannel) {
+                    echo.leaveChannel(roomChannel);
+                }
+            }
+        };
+    }, [open, syncAll, shop.slug, visit.customer_code, selectedRoomId, shared.reverb]);
+
+    if (!open) {
+        return null;
+    }
+
+    const activeRoom = rooms.find((r) => r.id === selectedRoomId) ?? rooms[0] ?? null;
+
+    const sendCircleVoice = async (blob: Blob, durationSeconds: number) => {
+        if (!activeRoom) return;
+        setCircleSending(true);
+        setCircleError('');
+        try {
+            const body = new FormData();
+            body.set('audio', blob, `voice-${Date.now()}.webm`);
+            body.set('duration_seconds', String(durationSeconds));
+            body.set('audio_locale', voiceLocale);
+            if (circleInput.trim()) body.set('body', circleInput.trim());
+            const res = await shopRequest<CircleStatePayload>(
+                `/s/${shop.slug}/circle/rooms/${activeRoom.id}/messages`,
+                { method: 'POST', body },
+            );
+            setRooms(res.rooms);
+            setSummaries(res.summaries);
+            setCircleInput('');
+        } catch (ex) {
+            setCircleError((ex as Error).message);
+        } finally {
+            setCircleSending(false);
+        }
+    };
+
+    const sendComparisonPoll = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!activeRoom || selectedCompareIds.length < 2) {
+            setCircleError('Pick at least 2 looks to compare side-by-side.');
+            return;
+        }
+        setCircleSending(true);
+        setCircleError('');
+        try {
+            const res = await shopRequest<CircleStatePayload>(
+                `/s/${shop.slug}/circle/rooms/${activeRoom.id}/compare`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        body: compareTitle.trim() || 'Which outfit looks best on me? Vote below!',
+                        preview_ids: selectedCompareIds,
+                    }),
+                },
+            );
+            setRooms(res.rooms);
+            setSummaries(res.summaries);
+            setComparingOpen(false);
+            setSelectedCompareIds([]);
+            setCompareTitle('');
+        } catch (ex) {
+            setCircleError((ex as Error).message);
+        } finally {
+            setCircleSending(false);
+        }
+    };
+
+    const voteComparisonOption = async (messageId: number, optionIndex: number) => {
+        try {
+            const res = await shopRequest<CircleStatePayload>(
+                `/s/${shop.slug}/circle/messages/${messageId}/vote-option`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ option_index: optionIndex }),
+                },
+            );
+            setRooms(res.rooms);
+            setSummaries(res.summaries);
+        } catch {
+            // Ignore poll vote error
+        }
+    };
+
+    const sendFloorMessage = async (text: string, productCode?: string) => {
+        const trimmed = text.trim();
+        if (!trimmed) return;
+        setFloorSending(true);
+        try {
+            const res = await shopRequest<{ messages: FloorMessageItem[] }>(`/s/${shop.slug}/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    body: trimmed,
+                    product_code: productCode ?? currentProduct?.code ?? null,
+                }),
+            });
+            setFloorMessages(res.messages);
+            setFloorInput('');
+        } finally {
+            setFloorSending(false);
+        }
+    };
+
+    const sendCircleMessage = async (text: string, attachCurrentOutfit = false) => {
+        if (!activeRoom) return;
+        const trimmed = text.trim();
+        if (!trimmed) return;
+        setCircleSending(true);
+        setCircleError('');
+        try {
+            const res = await shopRequest<{ rooms: CircleRoomItem[]; summaries: CircleSummaryItem[] }>(
+                `/s/${shop.slug}/circle/rooms/${activeRoom.id}/messages`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        body: trimmed,
+                        product_code: attachCurrentOutfit ? (currentProduct?.code ?? null) : null,
+                        preview_id: attachCurrentOutfit ? (currentPreviewId ?? null) : null,
+                    }),
+                },
+            );
+            setRooms(res.rooms);
+            setSummaries(res.summaries);
+            setCircleInput('');
+        } catch (ex) {
+            setCircleError((ex as Error).message);
+        } finally {
+            setCircleSending(false);
+        }
+    };
+
+    const handleCreateRoom = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!newRoomName.trim()) return;
+        setCircleError('');
+        try {
+            const res = await shopRequest<{
+                rooms: CircleRoomItem[];
+                summaries: CircleSummaryItem[];
+                created_room_id: string;
+            }>(`/s/${shop.slug}/circle/rooms`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: newRoomName.trim(), room_type: newRoomType }),
+            });
+            setRooms(res.rooms);
+            setSummaries(res.summaries);
+            setSelectedRoomId(res.created_room_id);
+            setNewRoomName('');
+            setCreatingRoom(false);
+        } catch (ex) {
+            setCircleError((ex as Error).message);
+        }
+    };
+
+    const handleReact = async (messageId: number, emoji: string) => {
+        try {
+            const res = await shopRequest<{ rooms: CircleRoomItem[]; summaries: CircleSummaryItem[] }>(
+                `/s/${shop.slug}/circle/messages/${messageId}/react`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ emoji }),
+                },
+            );
+            setRooms(res.rooms);
+        } catch {
+            // Ignore reaction error
+        }
+    };
+
+    const handleSummarize = async (roomId?: string) => {
+        setSummarizing(true);
+        setCircleError('');
+        try {
+            const res = await shopRequest<{ rooms: CircleRoomItem[]; summaries: CircleSummaryItem[] }>(
+                `/s/${shop.slug}/circle/summarize`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ room_id: roomId ?? null }),
+                },
+            );
+            setRooms(res.rooms);
+            setSummaries(res.summaries);
+        } catch (ex) {
+            setCircleError((ex as Error).message);
+        } finally {
+            setSummarizing(false);
+        }
+    };
+
+    const copyInvite = async (room: CircleRoomItem) => {
+        let copied = false;
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(room.invite_url);
+                copied = true;
+            }
+        } catch {
+            copied = false;
+        }
+
+        if (!copied && inviteInputRef.current) {
+            inviteInputRef.current.focus();
+            inviteInputRef.current.select();
+            try {
+                copied = document.execCommand('copy');
+            } catch {
+                copied = false;
+            }
+        }
+
+        if (copied) {
+            setCopiedId(room.id);
+            window.setTimeout(() => setCopiedId(null), 2000);
+        } else {
+            inviteInputRef.current?.focus();
+            inviteInputRef.current?.select();
+            setCircleError('Link highlighted above — press Ctrl+C or click "Open Guest View".');
+        }
+    };
+
+    const renderOwnerPane = () => (
+        <div className="flex min-h-0 flex-1 flex-col">
+            <div className="border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2">
+                <p className="text-xs font-bold text-[#141115]">Chat 1 · Owner &amp; Floor Salesman</p>
+                <p className="text-[11px] text-[#6B6168]">
+                    Item photos only — your selfie &amp; try-on never go to staff (Pass: {visit.customer_code})
+                </p>
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#F8F4EE] p-3">
+                {floorMessages.length === 0 ? (
+                    <p className="py-10 text-center text-xs text-[#6B6168]">
+                        Message the showroom owner or salesman for help pulling sarees or approving photos.
+                    </p>
+                ) : (
+                    floorMessages.map((msg) => (
+                        <div
+                            key={msg.id}
+                            className={`flex flex-col ${msg.sender_type === 'customer' ? 'items-end' : 'items-start'}`}
+                        >
+                            <div
+                                className={`max-w-[88%] rounded-2xl px-3 py-2 text-xs shadow-xs ${
+                                    msg.sender_type === 'customer'
+                                        ? 'bg-[#8B1E3F] text-white'
+                                        : 'border border-[#E7DED1] bg-white text-[#141115]'
+                                }`}
+                            >
+                                <p className="mb-0.5 text-[10px] font-bold opacity-75">{msg.sender_label}</p>
+                                <p className="leading-relaxed">{msg.body}</p>
+                                {msg.product && (
+                                    <div className="mt-2 flex items-center gap-2 rounded-xl border border-black/10 bg-[#FAF7F2] p-2 text-[#141115]">
+                                        <img
+                                            src={msg.product.photo_url}
+                                            alt={msg.product.name}
+                                            className="h-10 w-10 rounded-lg object-cover"
+                                        />
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-[11px] font-bold">
+                                                {msg.product.code} · {msg.product.name}
+                                            </p>
+                                            <p className="text-[10px] text-[#6B6168]">
+                                                {displayPrice(msg.product.price_inr)}
+                                            </p>
+                                            {onToggleProduct && (
+                                                <div className="mt-1 flex gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void onToggleProduct(msg.product!.code, 'like')}
+                                                        className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#8B1E3F]"
+                                                    >
+                                                        {visit.liked_codes.includes(msg.product.code)
+                                                            ? '♥ Liked'
+                                                            : '♡ Like'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void onToggleProduct(msg.product!.code, 'cart')}
+                                                        className="rounded-full bg-[#141115] px-2 py-0.5 text-[10px] font-semibold text-white"
+                                                    >
+                                                        {visit.cart_codes.includes(msg.product.code)
+                                                            ? 'In Cart'
+                                                            : '+ Cart'}
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    ))
+                )}
+            </div>
+
+            <div className="flex gap-1.5 overflow-x-auto border-t border-[#F1E8DB] bg-white px-3 py-1.5">
+                {(currentProduct
+                    ? [
+                          `Please bring ${currentProduct.code} to trial room`,
+                          'Can you approve the uploaded photo?',
+                          'Any similar shades in stock?',
+                      ]
+                    : ['Please bring my cart items', 'Any darker shades?', 'Ready for trial room']
+                ).map((chip) => (
+                    <button
+                        key={chip}
+                        type="button"
+                        onClick={() => void sendFloorMessage(chip)}
+                        className="shrink-0 rounded-full bg-[#FAF7F2] px-2.5 py-1 text-[10px] font-semibold text-[#4F474C] hover:bg-[#F3ECE2]"
+                    >
+                        {chip}
+                    </button>
+                ))}
+            </div>
+
+            <form
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendFloorMessage(floorInput);
+                }}
+                className="flex items-center gap-2 border-t border-[#E7DED1] bg-white p-2.5"
+            >
+                <input
+                    type="text"
+                    value={floorInput}
+                    onChange={(e) => setFloorInput(e.target.value)}
+                    placeholder="Message owner or salesman..."
+                    className="flex-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-1.5 text-xs focus:border-[#8B1E3F] focus:outline-none"
+                />
+                <button
+                    type="submit"
+                    disabled={floorSending || !floorInput.trim()}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#8B1E3F] text-white disabled:opacity-50"
+                >
+                    <Send className="h-3.5 w-3.5" />
+                </button>
+            </form>
+        </div>
+    );
+
+    const renderCirclePane = () => (
+        <div className="flex min-h-0 flex-1 flex-col">
+            {/* Rooms Switcher: Group (3+ people) + 1-on-1 Side Chat */}
+            <div className="space-y-2 border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#141115]">
+                        Chat 2 · Family Group &amp; 1-on-1 Side Chat
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => setCreatingRoom((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] shadow-2xs hover:bg-[#FDF7F8]"
+                    >
+                        <Plus className="h-3 w-3" /> New Room
+                    </button>
+                </div>
+
+                {creatingRoom && (
+                    <form onSubmit={handleCreateRoom} className="flex flex-wrap gap-1.5 rounded-2xl bg-white p-2">
+                        <input
+                            type="text"
+                            required
+                            value={newRoomName}
+                            onChange={(e) => setNewRoomName(e.target.value)}
+                            placeholder="e.g. Didi Private or Cousins Group"
+                            className="min-w-[140px] flex-1 rounded-lg border border-[#DFD4C5] px-2.5 py-1 text-xs"
+                        />
+                        <select
+                            value={newRoomType}
+                            onChange={(e) => setNewRoomType(e.target.value as 'group' | 'direct')}
+                            className="rounded-lg border border-[#DFD4C5] px-2 py-1 text-xs"
+                        >
+                            <option value="group">Group (3+)</option>
+                            <option value="direct">1-on-1 Side</option>
+                        </select>
+                        <button
+                            type="submit"
+                            className="rounded-full bg-[#8B1E3F] px-3 py-1 text-xs font-bold text-white"
+                        >
+                            Add
+                        </button>
+                    </form>
+                )}
+
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                    {rooms.map((room) => {
+                        const active = activeRoom?.id === room.id;
+                        return (
+                            <button
+                                key={room.id}
+                                type="button"
+                                onClick={() => setSelectedRoomId(room.id)}
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                                    active
+                                        ? 'bg-[#141115] text-white'
+                                        : 'border border-[#DFD4C5] bg-white text-[#4F474C] hover:border-[#8B1E3F]'
+                                }`}
+                            >
+                                {room.room_type === 'group' ? (
+                                    <Users className="h-3 w-3" />
+                                ) : (
+                                    <Lock className="h-3 w-3" />
+                                )}
+                                {room.name}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {activeRoom && (
+                    <div className="space-y-1.5 rounded-2xl border border-[#E7DED1] bg-white p-2 text-[10px]">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="font-semibold text-[#6B6168]">
+                                {activeRoom.room_type === 'group'
+                                    ? `Group room (${activeRoom.participants.length} guest(s))`
+                                    : 'Private 1-on-1 side room (isolated from group)'}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => void copyInvite(activeRoom)}
+                                    className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-2.5 py-0.5 font-semibold text-[#141115] hover:border-[#8B1E3F]"
+                                >
+                                    {copiedId === activeRoom.id ? (
+                                        <>
+                                            <Check className="h-3 w-3 text-emerald-700" /> Copied Link
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Copy className="h-3 w-3 text-[#8B1E3F]" /> Copy Invite Link
+                                        </>
+                                    )}
+                                </button>
+                                <a
+                                    target="_blank"
+                                    rel="noopener"
+                                    href={activeRoom.invite_url}
+                                    className="inline-flex items-center gap-1 rounded-full bg-[#141115] px-2.5 py-0.5 font-semibold text-white hover:bg-[#332C28]"
+                                    title="Open this link in a new tab to see what the other person sees"
+                                >
+                                    <ExternalLink className="h-3 w-3" /> Open Guest View
+                                </a>
+                                <a
+                                    target="_blank"
+                                    rel="noopener"
+                                    href={
+                                        'https://wa.me/?text=' +
+                                        encodeURIComponent(
+                                            `Join my ${activeRoom.name} chat for ${shop.name}:\n${activeRoom.invite_url}`,
+                                        )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2.5 py-0.5 font-semibold text-white"
+                                >
+                                    <Share2 className="h-3 w-3" /> WhatsApp
+                                </a>
+                            </div>
+                        </div>
+                        <input
+                            ref={inviteInputRef}
+                            type="text"
+                            readOnly
+                            value={activeRoom.invite_url}
+                            onFocus={(e) => e.target.select()}
+                            onClick={(e) => e.currentTarget.select()}
+                            aria-label="Private room invite URL"
+                            className="w-full rounded-lg border border-[#E7DED1] bg-[#FAF7F2] px-2 py-1 font-mono text-[10px] text-[#4F474C] focus:border-[#8B1E3F] focus:outline-none"
+                        />
+                    </div>
+                )}
+
+                {circleLoading && rooms.length === 0 && (
+                    <p className="text-[11px] text-[#6B6168]">Loading your family &amp; 1-on-1 rooms…</p>
+                )}
+
+                {circleError && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
+                        <span>{circleError}</span>
+                        <button
+                            type="button"
+                            onClick={() => void syncAll()}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2 py-0.5 font-semibold text-red-700 shadow-2xs"
+                        >
+                            <RefreshCw className="h-3 w-3" /> Retry
+                        </button>
+                    </div>
+                )}
+            </div>
+
+            {/* Circle Chat Messages */}
+            <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#F8F4EE] p-3">
+                {!activeRoom || activeRoom.messages.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[#D8CBB9] bg-white/80 p-4 text-center text-xs text-[#6B6168]">
+                        <p className="font-semibold text-[#141115]">No messages in {activeRoom?.name || 'this room'} yet</p>
+                        <p className="mt-1">
+                            Copy the invite link above for 3 family members (Group) or 1 friend (Side Chat) — they join in
+                            one tap with zero login.
+                        </p>
+                    </div>
+                ) : (
+                    activeRoom.messages.map((msg) => (
+                        <div
+                            key={msg.id}
+                            className={`flex flex-col ${msg.sender_type === 'customer' ? 'items-end' : 'items-start'}`}
+                        >
+                            <div
+                                className={`max-w-[88%] rounded-2xl px-3 py-2 text-xs shadow-xs ${
+                                    msg.sender_type === 'customer'
+                                        ? 'bg-[#8B1E3F] text-white'
+                                        : 'border border-[#E7DED1] bg-white text-[#141115]'
+                                }`}
+                            >
+                                <div className="mb-0.5 flex items-center gap-2">
+                                    <span className="text-[10px] font-bold opacity-80">{msg.sender_name}</span>
+                                    {msg.vote_value && (
+                                        <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#141115]">
+                                            {msg.vote_value}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="leading-relaxed">{msg.body}</p>
+
+                                {msg.audio_url && (
+                                    <div className="mt-2 space-y-1 rounded-xl bg-black/5 p-2 text-[11px]">
+                                        <audio controls src={msg.audio_url} className="h-8 w-full max-w-[230px]" />
+                                        {msg.transcript && (
+                                            <p className="opacity-85">
+                                                <strong>Transcript ({msg.audio_locale || 'auto'}):</strong>{' '}
+                                                {msg.transcript}
+                                            </p>
+                                        )}
+                                        {msg.translated_text && msg.translated_text !== msg.transcript && (
+                                            <p className="opacity-85">
+                                                <strong>Translated:</strong> {msg.translated_text}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
+
+                                {msg.comparison_items && msg.comparison_items.length > 0 && (
+                                    <div className="mt-2 grid grid-cols-2 gap-2 rounded-xl bg-[#FAF7F2] p-2 text-[#141115]">
+                                        {msg.comparison_items.map((opt, idx) => {
+                                            const voters = (msg.comparison_votes?.[String(idx)] ?? []) as string[];
+                                            return (
+                                                <div
+                                                    key={`${opt.code}-${idx}`}
+                                                    className="overflow-hidden rounded-xl border border-[#E7DED1] bg-white p-1.5"
+                                                >
+                                                    <div className="flex items-center justify-between text-[10px] font-bold text-[#8B1E3F]">
+                                                        <span>{opt.label}</span>
+                                                        <span>{voters.length} vote(s)</span>
+                                                    </div>
+                                                    {opt.image_url && (
+                                                        <img
+                                                            src={opt.image_url}
+                                                            alt={opt.name}
+                                                            className="my-1 h-24 w-full rounded-lg bg-[#161013] object-contain"
+                                                        />
+                                                    )}
+                                                    <p className="truncate text-[10px] font-bold">{opt.name}</p>
+                                                    <p className="text-[10px] text-[#6B6168]">
+                                                        {displayPrice(opt.price_inr)}
+                                                    </p>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void voteComparisonOption(msg.id, idx)}
+                                                        className="mt-1 w-full rounded-full bg-[#141115] py-1 text-[10px] font-semibold text-white hover:bg-[#8B1E3F]"
+                                                    >
+                                                        Vote {opt.label}
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+
+                                {msg.preview_image_url && (
+                                    <img
+                                        src={msg.preview_image_url}
+                                        alt="Shared try-on preview"
+                                        className="mt-2 max-h-40 w-full rounded-xl object-contain bg-[#161013]"
+                                    />
+                                )}
+
+                                {msg.product && (
+                                    <a
+                                        href={msg.product.url}
+                                        className="mt-2 flex items-center gap-2 rounded-xl border border-black/10 bg-[#FAF7F2] p-2 text-[#141115]"
+                                    >
+                                        <img
+                                            src={msg.product.photo_url}
+                                            alt={msg.product.name}
+                                            className="h-10 w-10 rounded-lg object-cover"
+                                        />
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-[11px] font-bold">
+                                                {msg.product.code} · {msg.product.name}
+                                            </p>
+                                            <p className="text-[10px] text-[#6B6168]">
+                                                {displayPrice(msg.product.price_inr)}
+                                            </p>
+                                        </div>
+                                    </a>
+                                )}
+
+                                {/* Interactive Reactions */}
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                    {QUICK_EMOJIS.map((em) => {
+                                        const count = msg.reactions?.[em] ?? 0;
+                                        return (
+                                            <button
+                                                key={em}
+                                                type="button"
+                                                onClick={() => void handleReact(msg.id, em)}
+                                                className={`rounded-full px-1.5 py-0.5 text-[10px] transition ${
+                                                    msg.sender_type === 'customer'
+                                                        ? 'bg-white/15 text-white hover:bg-white/25'
+                                                        : 'bg-[#FAF7F2] text-[#4F474C] hover:bg-[#EFE6D8]'
+                                                }`}
+                                            >
+                                                {em} {count > 0 ? count : ''}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                    ))
+                )}
+
+                {/* Latest AI Summary Card */}
+                {summaries.length > 0 && (
+                    <div className="rounded-2xl border border-[#D4AF37]/45 bg-[#FFFDF7] p-3 text-xs shadow-2xs">
+                        <div className="mb-1 flex items-center justify-between">
+                            <span className="inline-flex items-center gap-1 font-bold text-[#8B1E3F]">
+                                <Sparkles className="h-3.5 w-3.5" /> AI Summary · {summaries[0].room_name}
+                            </span>
+                            {summaries[0].inferred_sentiment?.overall_sentiment && (
+                                <span className="rounded-full bg-[#F5EBD6] px-2 py-0.5 text-[10px] font-bold uppercase text-[#6F5010]">
+                                    {summaries[0].inferred_sentiment.overall_sentiment}
+                                </span>
+                            )}
+                        </div>
+                        <p className="leading-relaxed text-[#24201F]">{summaries[0].summary_text}</p>
+                        {summaries[0].explicit_votes && (
+                            <p className="mt-1.5 text-[10px] font-semibold text-[#6B6168]">
+                                Votes: ❤️ {summaries[0].explicit_votes.love ?? 0} · 👍{' '}
+                                {summaries[0].explicit_votes.like ?? 0} · 🤔 {summaries[0].explicit_votes.maybe ?? 0} · 👎{' '}
+                                {summaries[0].explicit_votes.no ?? 0}
+                            </p>
+                        )}
+                    </div>
+                )}
+            </div>
+
+            {/* AI Summarize + Compare Looks Action Bar */}
+            {comparingOpen && (
+                <form
+                    onSubmit={sendComparisonPoll}
+                    className="space-y-2 border-t border-[#E7DED1] bg-[#FAF7F2] p-2.5 text-xs"
+                >
+                    <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#8B1E3F]">
+                            Pick 2–4 Completed AI Try-On Looks to Compare
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setComparingOpen(false)}
+                            className="text-[11px] font-semibold text-[#6B6168]"
+                        >
+                            Close
+                        </button>
+                    </div>
+                    {sessionPreviews.length < 2 ? (
+                        <p className="text-[11px] text-[#6B6168]">
+                            Generate at least 2 AI try-on looks in this session first to send an A-vs-B comparison poll.
+                        </p>
+                    ) : (
+                        <>
+                            <div className="flex gap-2 overflow-x-auto pb-1">
+                                {sessionPreviews.map((sp) => {
+                                    const checked = selectedCompareIds.includes(sp.id);
+                                    return (
+                                        <button
+                                            key={sp.id}
+                                            type="button"
+                                            onClick={() =>
+                                                setSelectedCompareIds((prev) =>
+                                                    prev.includes(sp.id)
+                                                        ? prev.filter((x) => x !== sp.id)
+                                                        : prev.length < 4
+                                                          ? [...prev, sp.id]
+                                                          : prev,
+                                                )
+                                            }
+                                            className={`w-24 shrink-0 overflow-hidden rounded-xl border p-1 text-left ${
+                                                checked
+                                                    ? 'border-[#8B1E3F] bg-[#FDF7F8] ring-2 ring-[#8B1E3F]'
+                                                    : 'border-[#E7DED1] bg-white'
+                                            }`}
+                                        >
+                                            <img
+                                                src={sp.image_url}
+                                                alt={sp.product_name}
+                                                className="h-16 w-full rounded-lg bg-[#161013] object-contain"
+                                            />
+                                            <p className="mt-1 truncate text-[10px] font-bold">{sp.product_code}</p>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <div className="flex gap-2">
+                                <input
+                                    type="text"
+                                    value={compareTitle}
+                                    onChange={(e) => setCompareTitle(e.target.value)}
+                                    placeholder="Poll question (e.g. Haldi look A or B?)"
+                                    className="flex-1 rounded-lg border border-[#DFD4C5] bg-white px-2.5 py-1 text-[11px]"
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={circleSending || selectedCompareIds.length < 2}
+                                    className="rounded-full bg-[#8B1E3F] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                                >
+                                    Send Poll ({selectedCompareIds.length})
+                                </button>
+                            </div>
+                        </>
+                    )}
+                </form>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1E8DB] bg-white px-3 py-1.5">
+                {activeRoom && (
+                    <button
+                        type="button"
+                        disabled={summarizing}
+                        onClick={() => void handleSummarize(activeRoom.id)}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#F5EBD6] px-2.5 py-1 text-[10px] font-bold text-[#6F5010] hover:bg-[#EAD8B1] disabled:opacity-50"
+                    >
+                        <Sparkles className="h-3 w-3" />
+                        {summarizing ? 'Summarizing…' : `Summarize ${activeRoom.name}`}
+                    </button>
+                )}
+                <button
+                    type="button"
+                    disabled={summarizing}
+                    onClick={() => void handleSummarize(undefined)}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F] disabled:opacity-50"
+                >
+                    <Sparkles className="h-3 w-3 text-[#8B1E3F]" />
+                    All Opinions
+                </button>
+                {activeRoom && (
+                    <button
+                        type="button"
+                        onClick={() => setComparingOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F]"
+                    >
+                        <Scale className="h-3 w-3 text-[#8B1E3F]" />
+                        Compare A vs B
+                    </button>
+                )}
+                {currentProduct && activeRoom && (
+                    <button
+                        type="button"
+                        disabled={circleSending}
+                        onClick={() =>
+                            void sendCircleMessage(
+                                `What do you think of ${currentProduct.name} (${currentProduct.code})?`,
+                                true,
+                            )
+                        }
+                        className="ml-auto inline-flex items-center gap-1 rounded-full bg-[#FDF7F8] px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] hover:bg-[#F7EBEF]"
+                    >
+                        <Share2 className="h-3 w-3" /> Drop Outfit Here
+                    </button>
+                )}
+            </div>
+
+            <div className="space-y-1.5 border-t border-[#E7DED1] bg-white p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                        value={voiceLocale}
+                        onChange={(e) => setVoiceLocale(e.target.value as typeof voiceLocale)}
+                        aria-label="Voice note language"
+                        className="rounded-lg border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-1 text-[10px] font-semibold"
+                    >
+                        <option value="hi">Hindi Voice</option>
+                        <option value="en">English Voice</option>
+                        <option value="ta">Tamil Voice</option>
+                        <option value="te">Telugu Voice</option>
+                        <option value="gu">Gujarati Voice</option>
+                        <option value="mr">Marathi Voice</option>
+                        <option value="bn">Bengali Voice</option>
+                    </select>
+                    <VoiceRecorder
+                        onSendVoice={(blob, secs) => void sendCircleVoice(blob, secs)}
+                        disabled={circleSending || !activeRoom}
+                        label="Record Voice"
+                    />
+                </div>
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        void sendCircleMessage(circleInput, false);
+                    }}
+                    className="flex items-center gap-2"
+                >
+                    <input
+                        type="text"
+                        value={circleInput}
+                        onChange={(e) => setCircleInput(e.target.value)}
+                        placeholder={`Message ${activeRoom?.name || 'family & friends'}...`}
+                        className="flex-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-1.5 text-xs focus:border-[#8B1E3F] focus:outline-none"
+                    />
+                    <button
+                        type="submit"
+                        disabled={circleSending || !circleInput.trim() || !activeRoom}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#8B1E3F] text-white disabled:opacity-50"
+                    >
+                        <Send className="h-3.5 w-3.5" />
+                    </button>
+                </form>
+            </div>
+        </div>
+    );
+
+    return (
+        <div
+            className={`fixed right-4 bottom-4 z-50 flex h-[540px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-3xl border border-[#E7DED1] bg-white shadow-2xl transition-all ${
+                dualView ? 'w-[760px]' : 'w-[380px]'
+            }`}
+        >
+            {/* Unified Dual Chat Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-[#E7DED1] bg-[#141115] px-4 py-2.5 text-white">
+                <div className="flex items-center gap-1.5">
+                    {!dualView ? (
+                        <div className="inline-flex rounded-full bg-white/10 p-0.5 text-[11px] font-semibold">
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('owner')}
+                                className={`rounded-full px-3 py-1 transition ${
+                                    activeTab === 'owner' ? 'bg-[#8B1E3F] text-white' : 'text-white/75 hover:text-white'
+                                }`}
+                            >
+                                1. Owner / Staff
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('circle')}
+                                className={`rounded-full px-3 py-1 transition ${
+                                    activeTab === 'circle' ? 'bg-[#C89B2B] text-black' : 'text-white/75 hover:text-white'
+                                }`}
+                            >
+                                2. Family &amp; Side Chat
+                            </button>
+                        </div>
+                    ) : (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F7DF8D]">
+                            <MessageCircle className="h-4 w-4" />
+                            Simultaneous Dual Chat · {visit.customer_code}
+                        </span>
+                    )}
+                </div>
+
+                <div className="flex items-center gap-1">
+                    <button
+                        type="button"
+                        onClick={() => setDualView((v) => !v)}
+                        className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex ${
+                            dualView ? 'bg-[#F7DF8D] text-[#141115]' : 'bg-white/10 text-white hover:bg-white/20'
+                        }`}
+                        title="Show both chats simultaneously side-by-side"
+                    >
+                        <Columns2 className="h-3.5 w-3.5" />
+                        {dualView ? 'Single Tab' : 'Both Side-by-Side'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="rounded-full p-1 text-white/75 hover:bg-white/10 hover:text-white"
+                        aria-label="Close chat"
+                    >
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+            </div>
+
+            {/* Chat Body: Simultaneous Split or Switchable Tabs */}
+            {dualView ? (
+                <div className="grid min-h-0 flex-1 divide-x divide-[#E7DED1] sm:grid-cols-2">
+                    {renderOwnerPane()}
+                    {renderCirclePane()}
+                </div>
+            ) : activeTab === 'owner' ? (
+                renderOwnerPane()
+            ) : (
+                renderCirclePane()
+            )}
+        </div>
+    );
+}

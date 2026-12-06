@@ -1,0 +1,17 @@
+{% assign try_on_url = product.metafields.custom.curate_try_on_url.value %}
+{% if try_on_url != blank %}
+  <div {{ block.shopify_attributes }}>
+    <a href="{{ try_on_url | escape }}" class="button" target="_blank" rel="noopener">{{ block.settings.label | escape }}</a>
+  </div>
+{% endif %}
+{% schema %}
+{
+  "name": "Curate try-on",
+  "target": "section",
+  "enabled_on": { "templates": ["product"] },
+  "settings": [
+    { "type": "paragraph", "content": "Set the product URL metafield custom.curate_try_on_url to this item's public Curate product link." },
+    { "type": "text", "id": "label", "label": "Button text", "default": "Try this on" }
+  ]
+}
+{% endschema %}
