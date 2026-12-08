@@ -9,6 +9,8 @@ use App\Models\ShopCustomerItem;
 use App\Models\ShopCustomerVisit;
 use App\Models\ShopEnquiry;
 use App\Models\User;
+use App\Services\AI\OwnerInventoryInsightService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -235,7 +237,15 @@ class ShopController extends Controller
                 ['stage' => 'Confirmed Sales', 'count' => $shop->enquiries()->whereNotNull('sold_at')->count()],
             ],
             'customers' => $customers,
+            'inventoryInsights' => app(OwnerInventoryInsightService::class)->analyze($shop),
         ]);
+    }
+
+    public function aiInventoryInsights(Request $request, Shop $shop, OwnerInventoryInsightService $insights): JsonResponse
+    {
+        $this->authorize('manage', $shop);
+
+        return response()->json($insights->analyze($shop));
     }
 
     public function update(Request $request, Shop $shop): RedirectResponse

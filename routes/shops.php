@@ -14,6 +14,7 @@ Route::middleware('auth')->prefix('shops')->name('shops.')->scopeBindings()->gro
     Route::post('/', [ShopController::class, 'store'])->name('store');
     Route::get('/{shop}', [ShopController::class, 'show'])->name('show');
     Route::get('/{shop}/owner', [ShopController::class, 'ownerDashboard'])->name('owner');
+    Route::get('/{shop}/owner/ai-insights', [ShopController::class, 'aiInventoryInsights'])->name('owner.ai-insights');
     Route::patch('/{shop}', [ShopController::class, 'update'])->name('update');
     Route::post('/{shop}/members', [ShopController::class, 'addMember'])->name('members.add');
     Route::delete('/{shop}/members/{member}', [ShopController::class, 'removeMember'])->whereNumber('member')->name('members.remove');
@@ -45,6 +46,9 @@ Route::prefix('s/{shop}')->name('storefront.')->scopeBindings()->group(function 
     Route::get('/', [StorefrontController::class, 'catalogue'])->name('catalogue');
     Route::get('/lookup', [StorefrontController::class, 'lookupProduct'])->name('lookup');
     Route::post('/snap-product', [StorefrontController::class, 'snapProduct'])->middleware('throttle:20,1,shop_snap')->name('snap');
+    Route::post('/smart-try-on', [StorefrontController::class, 'smartTryOn'])->middleware('throttle:15,1,shop_smart_tryon')->name('smart-try-on');
+    Route::post('/pairing-suggestions', [StorefrontController::class, 'pairingSuggestions'])->middleware('throttle:30,1,shop_pairing')->name('pairing');
+    Route::post('/confirm-purchase', [StorefrontController::class, 'confirmPurchase'])->middleware('throttle:20,1,shop_confirm_buy')->name('confirm-purchase');
     Route::post('/otp/send', [StorefrontController::class, 'sendOtp'])->middleware('throttle:10,1,shop_otp_send')->name('otp.send');
     Route::post('/otp/verify', [StorefrontController::class, 'verifyOtp'])->middleware('throttle:12,1,shop_otp_verify')->name('otp.verify');
     Route::patch('/preferences', [StorefrontController::class, 'updatePreferences'])->name('preferences');

@@ -676,4 +676,108 @@ class ShowroomTest extends TestCase
                 ->where('shop.slug', 'kashi')
                 ->where('products.0.code', 'DPT-777'));
     }
+
+    public function test_smart_wizard_multi_angle_saree_three_item_compare_pairing_and_owner_ai_purchase_insights(): void
+    {
+        config(['curate.convo.driver' => 'mock']);
+        $this->shop->update(['monthly_limit' => 25, 'credit_balance' => 25]);
+
+        $stockKurti = $this->item($this->shop, 'KUR-501', [
+            'name' => 'Crimson Chikankari Kurti',
+            'category' => 'kurti',
+            'colour' => 'Crimson',
+            'price_inr' => 3800,
+            'stock_qty' => 2,
+        ]);
+        $this->item($this->shop, 'SAR-601', [
+            'name' => 'Ivory Tissue Banarasi Dupatta Saree',
+            'category' => 'saree',
+            'colour' => 'Ivory',
+            'price_inr' => 14500,
+        ]);
+
+        // Verify OTP
+        $otp = (string) $this->postJson('/s/kashi/otp/send', ['phone' => '9833445566', 'name' => 'Roshni'])
+            ->assertOk()
+            ->json('demo_otp');
+        $this->postJson('/s/kashi/otp/verify', ['phone' => '9833445566', 'otp' => $otp, 'name' => 'Roshni'])
+            ->assertOk();
+
+        // 1. Complex North Indian outfit: 3 angle photos of the SAME Banarasi saree (Drape + Blouse Piece + Pallu)
+        $complexRes = $this->post('/s/kashi/smart-try-on', [
+            'audience' => 'female',
+            'garment_type' => 'saree_banarasi',
+            'item_name' => 'Kadhua Gold Bridal Saree',
+            'consent' => '1',
+            'photo' => UploadedFile::fake()->image('selfie.jpg', 480, 640),
+            'angle_photos' => [
+                UploadedFile::fake()->image('front-drape.jpg', 480, 640),
+                UploadedFile::fake()->image('blouse-piece.jpg', 480, 640),
+                UploadedFile::fake()->image('pallu-zari.jpg', 480, 640),
+            ],
+        ], ['Accept' => 'application/json'])
+            ->assertAccepted()
+            ->assertJsonPath('mode', 'complex_single_item')
+            ->assertJsonPath('items.0.angle_count', 3);
+
+        $complexCode = (string) $complexRes->json('items.0.product.code');
+        $this->assertNotEmpty($complexCode);
+
+        // 2. Multi-item compare: 3 DIFFERENT T-shirts for Male / Teenage using saved session selfie
+        $compareRes = $this->post('/s/kashi/smart-try-on', [
+            'audience' => 'male',
+            'garment_type' => 'tshirt',
+            'reuse_session_selfie' => '1',
+            'consent' => '1',
+            'compare_names' => ['Polo Navy', 'Olive Crew Tee', 'Maroon Henley'],
+            'compare_photos' => [
+                UploadedFile::fake()->image('tee-1.jpg', 400, 500),
+                UploadedFile::fake()->image('tee-2.jpg', 400, 500),
+                UploadedFile::fake()->image('tee-3.jpg', 400, 500),
+            ],
+        ], ['Accept' => 'application/json'])
+            ->assertAccepted()
+            ->assertJsonPath('mode', 'multi_item_compare');
+
+        $this->assertCount(3, $compareRes->json('items'));
+
+        // 3. "What Will Suit With It?" pairing suggestions for Female Kurti
+        $pairingRes = $this->postJson('/s/kashi/pairing-suggestions', [
+            'audience' => 'female',
+            'garment_type' => 'kurti',
+            'product_code' => 'KUR-501',
+        ])->assertOk();
+
+        $this->assertNotEmpty($pairingRes->json('headline'));
+        $this->assertNotEmpty($pairingRes->json('pairings'));
+        $this->assertNotEmpty($pairingRes->json('in_stock_matches'));
+
+        // 4. Customer confirms purchase -> decrements stock & updates Owner Dashboard AI Inventory & Future Order Insights
+        $this->postJson('/s/kashi/confirm-purchase', [
+            'product_codes' => ['KUR-501'],
+            'audience' => 'female',
+            'garment_type' => 'kurti',
+            'decision' => 'confirmed',
+            'notes' => 'Pack with matching palazzo',
+        ])->assertCreated()->assertJsonPath('confirmed', true);
+
+        $this->assertSame(1, $stockKurti->fresh()->stock_qty);
+
+        $insightsJson = $this->actingAs($this->owner)
+            ->getJson('/shops/kashi/owner/ai-insights')
+            ->assertOk()
+            ->json();
+
+        $this->assertStringContainsString('customer-confirmed purchase', $insightsJson['headline']);
+        $this->assertNotEmpty($insightsJson['bullets']);
+        $this->assertSame('KUR-501', $insightsJson['restock_alerts'][0]['code']);
+        $this->assertSame('KUR-501', $insightsJson['recent_confirmations'][0]['code']);
+
+        $this->actingAs($this->owner)
+            ->get('/shops/kashi/owner')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('kpis.confirmed_sales', 1)
+                ->where('inventoryInsights.recent_confirmations.0.code', 'KUR-501'));
+    }
 }

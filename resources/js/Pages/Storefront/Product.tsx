@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowLeft, Camera, Heart, Lock, MessageCircle, Share2, ShoppingBag, Sparkles, Trash2, Upload, Users } from 'lucide-react';
+import {
+    ArrowLeft,
+    Camera,
+    CheckCircle2,
+    Clock,
+    Heart,
+    Lock,
+    MessageCircle,
+    Share2,
+    ShoppingBag,
+    Sparkles,
+    Trash2,
+    Upload,
+    Users,
+    Wand2,
+} from 'lucide-react';
 import CameraCaptureModal, { type CameraTarget } from '@/components/CameraCaptureModal';
 import { Field, StorefrontLayout } from '@/components/ShowroomLayout';
 import ShowroomChatDock, {
@@ -166,6 +181,21 @@ export default function Product({
     const [otpCooldown, setOtpCooldown] = useState(0);
     const [otpBusy, setOtpBusy] = useState(false);
     const [otpError, setOtpError] = useState('');
+    const [pairingBusy, setPairingBusy] = useState(false);
+    const [pairingData, setPairingData] = useState<{
+        headline: string;
+        pairings: Array<{ slot: string; suggestion: string; why: string }>;
+        in_stock_matches: Array<{
+            code: string;
+            name: string;
+            colour: string | null;
+            price_inr: number;
+            photo_url: string;
+            url: string;
+        }>;
+    } | null>(null);
+    const [purchaseBusy, setPurchaseBusy] = useState(false);
+    const [purchaseMsg, setPurchaseMsg] = useState('');
     const [missingPhotoBusy, setMissingPhotoBusy] = useState(false);
     const [missingPhotoMsg, setMissingPhotoMsg] = useState('');
     const [missingPhotoError, setMissingPhotoError] = useState('');
@@ -567,6 +597,66 @@ export default function Product({
         }
     };
 
+    const askProductPairings = async () => {
+        setPairingBusy(true);
+        try {
+            const res = await shopRequest<{
+                headline: string;
+                pairings: Array<{ slot: string; suggestion: string; why: string }>;
+                in_stock_matches: Array<{
+                    code: string;
+                    name: string;
+                    colour: string | null;
+                    price_inr: number;
+                    photo_url: string;
+                    url: string;
+                }>;
+            }>(`/s/${shop.slug}/pairing-suggestions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    audience: 'female',
+                    garment_type: product.category,
+                    product_code: product.code,
+                    colour: product.colour,
+                }),
+            });
+            setPairingData(res);
+        } catch (ex) {
+            setError((ex as Error).message);
+        } finally {
+            setPairingBusy(false);
+        }
+    };
+
+    const confirmProductPurchase = async (decision: 'confirmed' | 'hold_review') => {
+        setPurchaseBusy(true);
+        setError('');
+        try {
+            const res = await shopRequest<{ message: string; customer_visit: unknown }>(
+                `/s/${shop.slug}/confirm-purchase`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        product_codes: [product.code],
+                        audience: 'female',
+                        garment_type: product.category,
+                        decision,
+                    }),
+                },
+            );
+            setPurchaseMsg(res.message);
+            if (res.customer_visit && typeof res.customer_visit === 'object') {
+                setVisitState(res.customer_visit as VisitContextWithSelfie);
+            }
+        } catch (ex) {
+            setError((ex as Error).message);
+        } finally {
+            setPurchaseBusy(false);
+        }
+    };
+
     const uploadMissingProductPhoto = async (file: File) => {
         setMissingPhotoBusy(true);
         setMissingPhotoMsg('');
@@ -765,6 +855,15 @@ export default function Product({
                             <button
                                 type="button"
                                 className="shop-secondary"
+                                disabled={pairingBusy}
+                                onClick={() => void askProductPairings()}
+                            >
+                                <Wand2 size={15} /> {pairingBusy ? 'Styling…' : 'What Will Suit With It?'}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="shop-secondary"
                                 onClick={() => {
                                     if (visitState) {
                                         setChatOpen((v) => !v);
@@ -776,6 +875,49 @@ export default function Product({
                                 <MessageCircle size={15} /> Chats (Owner + Family)
                             </button>
                         </div>
+
+                        {pairingData && (
+                            <div className="mt-3 space-y-2 rounded-2xl border border-[#D4AF37]/50 bg-[#FFFDF7] p-3.5 text-xs">
+                                <p className="font-bold text-[#8B1E3F]">
+                                    <Sparkles className="mr-1 inline h-3.5 w-3.5" />
+                                    {pairingData.headline}
+                                </p>
+                                <div className="grid gap-2 sm:grid-cols-3">
+                                    {pairingData.pairings.map((p, idx) => (
+                                        <div key={idx} className="rounded-xl border border-[#EFE6D5] bg-white p-2">
+                                            <p className="text-[10px] font-bold uppercase text-[#8B1E3F]">{p.slot}</p>
+                                            <p className="mt-0.5 font-bold text-[#141115]">{p.suggestion}</p>
+                                            <p className="mt-0.5 text-[11px] text-[#6B6168]">{p.why}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                                {pairingData.in_stock_matches.length > 0 && (
+                                    <div className="flex flex-wrap gap-2 pt-1">
+                                        {pairingData.in_stock_matches.map((m) => (
+                                            <a
+                                                key={m.code}
+                                                href={m.url}
+                                                className="inline-flex items-center gap-2 rounded-xl border border-[#E7DED1] bg-white px-2.5 py-1.5 hover:border-[#8B1E3F]"
+                                            >
+                                                <img
+                                                    src={m.photo_url}
+                                                    alt={m.name}
+                                                    className="h-8 w-8 rounded-md object-cover"
+                                                />
+                                                <span>
+                                                    <strong className="block text-[11px] text-[#141115]">
+                                                        {m.code} · {m.name}
+                                                    </strong>
+                                                    <span className="text-[10px] text-[#6B6168]">
+                                                        {displayPrice(m.price_inr)}
+                                                    </span>
+                                                </span>
+                                            </a>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {otpPromptOpen && !visitState && (
                             <div className="mt-3 rounded-2xl border border-[#DFD4C5] bg-[#FAF7F2] p-3.5 text-xs">
@@ -916,6 +1058,32 @@ export default function Product({
                                     {circleShareNote && (
                                         <p className="font-semibold text-emerald-700">{circleShareNote}</p>
                                     )}
+                                </div>
+
+                                <div className="space-y-2 rounded-2xl border-2 border-emerald-700/25 bg-white p-3 text-xs">
+                                    <p className="font-bold text-[#141115]">
+                                        Ready to purchase {product.name} ({product.code})?
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={purchaseBusy}
+                                            onClick={() => void confirmProductPurchase('confirmed')}
+                                            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                                        >
+                                            <CheckCircle2 size={13} />
+                                            {purchaseBusy ? 'Confirming…' : 'Yes, Confirm Purchase'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={purchaseBusy}
+                                            onClick={() => void confirmProductPurchase('hold_review')}
+                                            className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-1.5 text-xs font-semibold text-[#141115]"
+                                        >
+                                            <Clock size={13} /> Hold for Physical Trial
+                                        </button>
+                                    </div>
+                                    {purchaseMsg && <p className="font-bold text-emerald-800">{purchaseMsg}</p>}
                                 </div>
 
                                 {sharedUrl && (

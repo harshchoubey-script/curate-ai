@@ -10,12 +10,17 @@ use App\Models\ShopCustomerItem;
 use App\Models\ShopCustomerVisit;
 use App\Models\ShopFloorMessage;
 use App\Models\ShopPreview;
+use App\Models\ShopPurchaseConfirmation;
+use App\Services\AI\ShowroomPairingAdvisorService;
 use App\Services\Privacy\MediaStorageService;
 use App\Services\ShopCircleService;
 use App\Services\ShopPreviewService;
 use App\Services\Sms\OtpDeliveryService;
+use App\Support\ShowroomGarmentCatalog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -97,6 +102,7 @@ class StorefrontController extends Controller
             'customerVisit' => $visit ? $this->serializeCustomerVisit($shop, $visit) : null,
             'initialCircle' => $visit ? app(ShopCircleService::class)->serializeCircleState($shop, $visit) : null,
             'sessionPreviews' => $this->serializeSessionPreviews($request, $shop),
+            'garmentCatalog' => ShowroomGarmentCatalog::all(),
             'otpDemoMode' => config('curate.otp_driver', 'demo') === 'demo',
             'otpResendCooldown' => (int) config('curate.otp_resend_cooldown_seconds', 45),
         ]);
@@ -323,6 +329,7 @@ class StorefrontController extends Controller
             'customerVisit' => $visit ? $this->serializeCustomerVisit($shop, $visit) : null,
             'initialCircle' => $visit ? app(ShopCircleService::class)->serializeCircleState($shop, $visit) : null,
             'sessionPreviews' => $this->serializeSessionPreviews($request, $shop),
+            'garmentCatalog' => ShowroomGarmentCatalog::all(),
             'otpDemoMode' => config('curate.otp_driver', 'demo') === 'demo',
             'otpResendCooldown' => (int) config('curate.otp_resend_cooldown_seconds', 45),
             'customerItemState' => $visit ? [
@@ -589,6 +596,378 @@ SVG;
         ]);
 
         return response()->json(['message' => 'Your request is with the showroom. Staff will contact you to confirm availability.'], 201);
+    }
+
+    public function smartTryOn(
+        Request $request,
+        Shop $shop,
+        ShopPreviewService $service,
+        MediaStorageService $media,
+    ): JsonResponse {
+        $data = $request->validate([
+            'audience' => ['required', Rule::in(ShowroomGarmentCatalog::AUDIENCES)],
+            'garment_type' => ['required', 'string', 'max:120'],
+            'capture_mode' => ['nullable', 'in:complex_single_item,multi_item_compare'],
+            'photo' => ['required_without:reuse_session_selfie', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'extensions:jpg,jpeg,png,webp', 'max:10240'],
+            'reuse_session_selfie' => ['nullable', 'boolean'],
+            'consent' => ['accepted'],
+            // Mode A: Complex Single Item (1 to 3 angle/part photos of SAME outfit)
+            'code_or_barcode' => ['nullable', 'string', 'max:64'],
+            'item_name' => ['nullable', 'string', 'max:160'],
+            'angle_photos' => ['nullable', 'array', 'max:3'],
+            'angle_photos.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'extensions:jpg,jpeg,png,webp', 'max:10240'],
+            // Mode B: Multi-Item Compare (1 to 3 DIFFERENT items, 1 photo each)
+            'compare_codes' => ['nullable', 'array', 'max:3'],
+            'compare_codes.*' => ['nullable', 'string', 'max:64'],
+            'compare_names' => ['nullable', 'array', 'max:3'],
+            'compare_names.*' => ['nullable', 'string', 'max:160'],
+            'compare_photos' => ['nullable', 'array', 'max:3'],
+            'compare_photos.*' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'extensions:jpg,jpeg,png,webp', 'max:10240'],
+        ]);
+
+        $resolved = ShowroomGarmentCatalog::resolve($data['garment_type']);
+        $mode = $data['capture_mode'] ?? $resolved['capture_mode'];
+        $audience = $data['audience'];
+        $visit = $this->verifiedVisit($request, $shop);
+        $sessionHash = $this->sessionHash($request);
+
+        // Stage customer selfie once so it can be shared across 1–3 items in this batch
+        $sharedSelfiePath = null;
+        if ($request->hasFile('photo')) {
+            $dir = $visit ? "showroom-selfies/{$visit->id}" : "showroom-selfies/guest-".substr($sessionHash, 0, 16);
+            $sharedSelfiePath = $media->storePrivateImage($request->file('photo'), $dir);
+            if ($visit) {
+                $old = $visit->session_selfie_path;
+                $visit->update([
+                    'session_selfie_path' => $sharedSelfiePath,
+                    'session_selfie_expires_at' => now()->addDay(),
+                    'audience_preference' => $audience,
+                    'last_active_at' => now(),
+                ]);
+                if ($old && $old !== $sharedSelfiePath) {
+                    $media->deleteIfPresent($old);
+                }
+            }
+        } elseif ($request->boolean('reuse_session_selfie')) {
+            if (
+                ! $visit
+                || ! $visit->session_selfie_path
+                || ! $visit->session_selfie_expires_at?->isFuture()
+                || ! Storage::disk('local')->exists($visit->session_selfie_path)
+            ) {
+                throw ValidationException::withMessages(['photo' => 'Your saved session photo expired. Please upload or capture your photo.']);
+            }
+            $sharedSelfiePath = $visit->session_selfie_path;
+            $visit->update(['audience_preference' => $audience, 'last_active_at' => now()]);
+        }
+
+        if ($mode === 'complex_single_item') {
+            /** @var array<int, UploadedFile> $angleFiles */
+            $angleFiles = array_values(array_filter((array) $request->file('angle_photos', [])));
+            $codeInput = trim((string) ($data['code_or_barcode'] ?? ''));
+            $product = $codeInput !== '' ? $this->findByCodeOrBarcode($shop, $codeInput) : null;
+
+            if (! $product && empty($angleFiles)) {
+                throw ValidationException::withMessages([
+                    'angle_photos' => 'Upload 1 to 3 angle photos (e.g. front, blouse/vest, pallu/detail) or scan a catalogued Product Code.',
+                ]);
+            }
+
+            $compositePath = null;
+            if (! empty($angleFiles)) {
+                $sheet = $media->buildCompositeGarmentSheet($angleFiles, 'catalogues/'.$shop->id.'/pending');
+                $compositePath = $sheet['composite_path'];
+
+                if (! $product) {
+                    $normalizedCode = $codeInput !== ''
+                        ? Str::limit(Str::upper(trim((string) preg_replace('/[^A-Za-z0-9_-]+/', '-', $codeInput), '-')), 64, '')
+                        : 'TRY-'.strtoupper(Str::random(5));
+                    if ($normalizedCode === '') {
+                        $normalizedCode = 'TRY-'.strtoupper(Str::random(5));
+                    }
+                    $customName = trim((string) ($data['item_name'] ?? ''));
+                    $product = $shop->products()->create([
+                        'code' => $normalizedCode,
+                        'barcode' => ($codeInput !== '' && $codeInput !== $normalizedCode) ? $codeInput : null,
+                        'name' => $customName !== '' ? $customName : ($resolved['label']." · {$normalizedCode}"),
+                        'category' => $resolved['category'],
+                        'audience' => $audience,
+                        'garment_type' => $resolved['key'],
+                        'details' => count($angleFiles).' angle photo(s) captured on showroom floor · Pending Owner/Salesman approval.',
+                        'price_inr' => 0,
+                        'stock_qty' => 1,
+                        'pending_photo_path' => $compositePath,
+                        'extra_photos_json' => $sheet['stored_paths'],
+                        'photo_source' => 'customer_pending',
+                        'available' => true,
+                    ]);
+                } else {
+                    $updates = [
+                        'audience' => $product->audience ?: $audience,
+                        'garment_type' => $product->garment_type ?: $resolved['key'],
+                        'extra_photos_json' => $sheet['stored_paths'],
+                    ];
+                    if (! $product->photo_path) {
+                        $updates['pending_photo_path'] = $compositePath;
+                        $updates['photo_source'] = 'customer_pending';
+                    }
+                    $product->update($updates);
+                }
+            } elseif ($product && (! $product->audience || ! $product->garment_type)) {
+                $product->update([
+                    'audience' => $product->audience ?: $audience,
+                    'garment_type' => $product->garment_type ?: $resolved['key'],
+                ]);
+            }
+
+            $preview = $service->reserve(
+                $shop,
+                $product,
+                $sessionHash,
+                (string) Str::uuid(),
+                null,
+                null,
+                $sharedSelfiePath,
+                $compositePath,
+            );
+
+            return response()->json([
+                'mode' => 'complex_single_item',
+                'audience' => $audience,
+                'garment_type' => $resolved['key'],
+                'garment_label' => $resolved['label'],
+                'items' => [[
+                    'product' => $product->fresh()->publicDetails($shop),
+                    'preview' => $this->previewDetails($preview),
+                    'angle_count' => max(1, count($angleFiles)),
+                ]],
+            ], 202)->header('Cache-Control', 'private, no-store');
+        }
+
+        // Mode B: Multi-Item Compare (1, 2, or max 3 DIFFERENT items)
+        $codes = (array) ($data['compare_codes'] ?? []);
+        $names = (array) ($data['compare_names'] ?? []);
+        $photos = (array) $request->file('compare_photos', []);
+        $slotIndexes = array_unique(array_merge(array_keys($codes), array_keys($names), array_keys($photos)));
+        sort($slotIndexes);
+
+        $preparedItems = [];
+        foreach (array_slice($slotIndexes, 0, 3) as $idx) {
+            $cInput = trim((string) ($codes[$idx] ?? ''));
+            $nInput = trim((string) ($names[$idx] ?? ''));
+            /** @var ?UploadedFile $gFile */
+            $gFile = $photos[$idx] ?? null;
+
+            if ($cInput === '' && ! $gFile) {
+                continue;
+            }
+
+            $prod = $cInput !== '' ? $this->findByCodeOrBarcode($shop, $cInput) : null;
+            $preStoredGarment = null;
+
+            if ($gFile) {
+                $preStoredGarment = $media->storePrivateImage($gFile, 'catalogues/'.$shop->id.'/pending');
+                if (! $prod) {
+                    $normCode = $cInput !== ''
+                        ? Str::limit(Str::upper(trim((string) preg_replace('/[^A-Za-z0-9_-]+/', '-', $cInput), '-')), 64, '')
+                        : 'CMP-'.strtoupper(Str::random(5));
+                    if ($normCode === '' || $shop->products()->where('code', $normCode)->exists()) {
+                        $normCode = 'CMP-'.strtoupper(Str::random(5));
+                    }
+                    $prod = $shop->products()->create([
+                        'code' => $normCode,
+                        'barcode' => ($cInput !== '' && $cInput !== $normCode) ? $cInput : null,
+                        'name' => $nInput !== '' ? $nInput : ($resolved['label'].' #'.(count($preparedItems) + 1)),
+                        'category' => $resolved['category'],
+                        'audience' => $audience,
+                        'garment_type' => $resolved['key'],
+                        'details' => 'Captured in Smart Multi-Item Comparison · Pending Owner/Salesman approval.',
+                        'price_inr' => 0,
+                        'stock_qty' => 1,
+                        'pending_photo_path' => $preStoredGarment,
+                        'photo_source' => 'customer_pending',
+                        'available' => true,
+                    ]);
+                } elseif (! $prod->photo_path) {
+                    $prod->update([
+                        'pending_photo_path' => $preStoredGarment,
+                        'photo_source' => 'customer_pending',
+                        'audience' => $prod->audience ?: $audience,
+                        'garment_type' => $prod->garment_type ?: $resolved['key'],
+                    ]);
+                }
+            }
+
+            if (! $prod) {
+                throw ValidationException::withMessages([
+                    'compare_photos' => "Code \"{$cInput}\" is not in the catalogue — snap or upload its photo to compare.",
+                ]);
+            }
+
+            $preparedItems[] = ['product' => $prod, 'garment_path' => $preStoredGarment];
+        }
+
+        if (empty($preparedItems)) {
+            throw ValidationException::withMessages([
+                'compare_photos' => 'Select or upload 1 to 3 items to generate and compare looks.',
+            ]);
+        }
+
+        $results = [];
+        foreach ($preparedItems as $entry) {
+            /** @var Product $itemProd */
+            $itemProd = $entry['product'];
+            $preview = $service->reserve(
+                $shop,
+                $itemProd,
+                $sessionHash,
+                (string) Str::uuid(),
+                null,
+                null,
+                $sharedSelfiePath,
+                $entry['garment_path'],
+            );
+            $results[] = [
+                'product' => $itemProd->fresh()->publicDetails($shop),
+                'preview' => $this->previewDetails($preview),
+                'angle_count' => 1,
+            ];
+        }
+
+        return response()->json([
+            'mode' => 'multi_item_compare',
+            'audience' => $audience,
+            'garment_type' => $resolved['key'],
+            'garment_label' => $resolved['label'],
+            'items' => $results,
+        ], 202)->header('Cache-Control', 'private, no-store');
+    }
+
+    public function pairingSuggestions(
+        Request $request,
+        Shop $shop,
+        ShowroomPairingAdvisorService $advisor,
+    ): JsonResponse {
+        $data = $request->validate([
+            'audience' => ['required', Rule::in(ShowroomGarmentCatalog::AUDIENCES)],
+            'garment_type' => ['required', 'string', 'max:120'],
+            'product_code' => ['nullable', 'string', 'max:64'],
+            'colour' => ['nullable', 'string', 'max:80'],
+        ]);
+
+        $product = ! empty($data['product_code'])
+            ? $this->findByCodeOrBarcode($shop, trim($data['product_code']))
+            : null;
+
+        return response()->json(
+            $advisor->suggest(
+                $shop,
+                $data['audience'],
+                $data['garment_type'],
+                $product,
+                $data['colour'] ?? null,
+            ),
+        );
+    }
+
+    public function confirmPurchase(Request $request, Shop $shop): JsonResponse
+    {
+        $data = $request->validate([
+            'product_codes' => ['required', 'array', 'min:1', 'max:5'],
+            'product_codes.*' => ['required', 'string', 'max:64'],
+            'audience' => ['nullable', Rule::in(ShowroomGarmentCatalog::AUDIENCES)],
+            'garment_type' => ['nullable', 'string', 'max:80'],
+            'decision' => ['required', 'in:confirmed,hold_review'],
+            'notes' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $visit = $this->verifiedVisit($request, $shop);
+        $confirmedCodes = [];
+
+        DB::transaction(function () use ($shop, $visit, $data, &$confirmedCodes): void {
+            foreach ($data['product_codes'] as $rawCode) {
+                $product = $this->findByCodeOrBarcode($shop, trim($rawCode));
+                if (! $product) {
+                    continue;
+                }
+
+                $audience = $data['audience'] ?? $product->audience ?? $visit?->audience_preference ?? 'female';
+                $garmentType = $data['garment_type'] ?? $product->garment_type ?? $product->category;
+
+                ShopPurchaseConfirmation::create([
+                    'shop_id' => $shop->id,
+                    'product_id' => $product->id,
+                    'shop_customer_visit_id' => $visit?->id,
+                    'audience' => $audience,
+                    'garment_type' => $garmentType,
+                    'quantity' => 1,
+                    'unit_price_inr' => $product->price_inr,
+                    'decision' => $data['decision'],
+                    'notes' => $data['notes'] ?? null,
+                ]);
+
+                if ($data['decision'] === 'confirmed') {
+                    $nextStock = max(0, ((int) ($product->stock_qty ?? 1)) - 1);
+                    $product->update([
+                        'stock_qty' => $nextStock,
+                        'available' => $nextStock > 0,
+                        'audience' => $product->audience ?: $audience,
+                        'garment_type' => $product->garment_type ?: $garmentType,
+                    ]);
+
+                    $product->enquiries()->create([
+                        'request_key' => (string) Str::uuid(),
+                        'name' => $visit?->name ?: ($visit?->customer_code ?: 'Showroom Smart Buyer'),
+                        'contact' => $visit?->phone ?: 'In-Store Confirmed',
+                        'status' => 'sold',
+                        'confirmed_at' => now(),
+                        'sold_at' => now(),
+                    ]);
+
+                    if ($visit) {
+                        ShopCustomerItem::updateOrCreate(
+                            ['shop_customer_visit_id' => $visit->id, 'product_id' => $product->id],
+                            ['in_cart' => true, 'salesman_status' => 'sold'],
+                        );
+                    }
+                } else {
+                    $product->enquiries()->create([
+                        'request_key' => (string) Str::uuid(),
+                        'name' => $visit?->name ?: ($visit?->customer_code ?: 'Showroom Trial Hold'),
+                        'contact' => $visit?->phone ?: 'In-Store Hold',
+                        'status' => 'requested',
+                    ]);
+
+                    if ($visit) {
+                        ShopCustomerItem::updateOrCreate(
+                            ['shop_customer_visit_id' => $visit->id, 'product_id' => $product->id],
+                            ['in_cart' => true, 'salesman_status' => 'ready'],
+                        );
+                    }
+                }
+
+                $confirmedCodes[] = $product->code;
+            }
+        });
+
+        if (empty($confirmedCodes)) {
+            throw ValidationException::withMessages(['product_codes' => 'No matching showroom products found to confirm.']);
+        }
+
+        if ($visit) {
+            $visit->update(['last_active_at' => now()]);
+        }
+        ShopFloorUpdated::forShop($shop, $visit?->customer_code ?? 'WALKIN', 'purchase_confirmed');
+
+        return response()->json([
+            'confirmed' => $data['decision'] === 'confirmed',
+            'decision' => $data['decision'],
+            'product_codes' => $confirmedCodes,
+            'customer_visit' => $visit ? $this->serializeCustomerVisit($shop, $visit->fresh()) : null,
+            'message' => $data['decision'] === 'confirmed'
+                ? 'Purchase confirmed! Floor counter and Shop Owner inventory insights have been updated.'
+                : 'Saved to your trial hold list — floor staff and owner dashboard notified.',
+        ], 201);
     }
 
     private function sessionHash(Request $request): string

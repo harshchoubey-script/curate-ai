@@ -25,6 +25,7 @@ import ShowroomChatDock, {
     type SessionPreviewOption,
     type ShowroomVisitChatContext,
 } from '@/components/ShowroomChatDock';
+import SmartShowroomWizard, { type GarmentCatalogEntry } from '@/components/SmartShowroomWizard';
 import { Pages, StorefrontLayout } from '@/components/ShowroomLayout';
 import { displayPrice, rupees, shopRequest, type ShopBrand, type ShopPage, type StockItem } from '@/lib/showroom';
 
@@ -91,6 +92,7 @@ interface CatalogueProps {
     customerVisit?: CustomerVisitState | null;
     initialCircle?: CircleStatePayload | null;
     sessionPreviews?: SessionPreviewOption[];
+    garmentCatalog?: GarmentCatalogEntry[];
     otpDemoMode?: boolean;
     otpResendCooldown?: number;
 }
@@ -139,12 +141,17 @@ export default function Catalogue({
     activeFilters = { min_price: null, max_price: null, colour: null, category: null },
     customerVisit: initialVisit = null,
     initialCircle = null,
-    sessionPreviews = [],
+    sessionPreviews: initialSessionPreviews = [],
+    garmentCatalog = [],
     otpDemoMode = true,
     otpResendCooldown = 45,
 }: CatalogueProps) {
     const [visit, setVisit] = useState<CustomerVisitState | null>(initialVisit);
     const [circleState, setCircleState] = useState<CircleStatePayload | null>(initialCircle);
+    const [sessionPreviewsState, setSessionPreviewsState] = useState<SessionPreviewOption[]>(initialSessionPreviews);
+    const [preferredChatTab, setPreferredChatTab] = useState<'owner' | 'circle'>('owner');
+    const [preferredRoomType, setPreferredRoomType] = useState<'group' | 'direct'>('group');
+    const [chatFocusKey, setChatFocusKey] = useState(0);
     const [phone, setPhone] = useState('');
     const [customerName, setCustomerName] = useState('');
     const [otpSent, setOtpSent] = useState(false);
@@ -445,7 +452,7 @@ export default function Catalogue({
 
                 {/* Step 1: Mobile + OTP Verification Gate */}
                 {!visit && (
-                    <section className="rounded-3xl border border-[#E7DED1] bg-white p-5 shadow-xs">
+                    <section id="otp-gate" className="rounded-3xl border border-[#E7DED1] bg-white p-5 shadow-xs">
                         <div className="mb-3 flex items-start justify-between gap-3">
                             <div>
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#8B1E3F]">
@@ -536,6 +543,43 @@ export default function Catalogue({
                         )}
                         {otpError && <p className="mt-2 text-xs font-medium text-red-600">{otpError}</p>}
                     </section>
+                )}
+
+                {/* Guided 5-Step Smart Showroom Flow: 1. Code Scan -> 2. Kids/Teen/Female/Male -> 3. Garment & 3-Photo/Compare -> 4. Pairing -> 5. Confirm Purchase */}
+                {garmentCatalog.length > 0 && (
+                    <SmartShowroomWizard
+                        shop={shop}
+                        garmentCatalog={garmentCatalog}
+                        catalogueProducts={products.data}
+                        isVerified={Boolean(visit)}
+                        hasSessionSelfie={Boolean(visit?.has_session_selfie)}
+                        sessionSelfieUrl={visit?.session_selfie_url ?? null}
+                        circleState={circleState}
+                        onCircleUpdated={(nextCircle, roomType) => {
+                            setCircleState(nextCircle);
+                            setPreferredChatTab('circle');
+                            setPreferredRoomType(roomType);
+                            setChatFocusKey((k) => k + 1);
+                            setChatOpen(true);
+                        }}
+                        onSessionPreviewsAdded={(newOnes) => {
+                            setSessionPreviewsState((prev) => {
+                                const map = new Map(prev.map((p) => [p.id, p]));
+                                newOnes.forEach((n) => map.set(n.id, n));
+                                return Array.from(map.values());
+                            });
+                        }}
+                        onToggleCart={visit ? (code) => toggleProductAction(code, 'cart') : undefined}
+                        onVisitUpdated={(nextVisit) => {
+                            if (nextVisit && typeof nextVisit === 'object') {
+                                setVisit(nextVisit as CustomerVisitState);
+                            }
+                        }}
+                        onRequireOtp={() => {
+                            document.getElementById('otp-gate')?.scrollIntoView({ behavior: 'smooth' });
+                            setOtpError('Verify your mobile number via OTP above to share looks in your Family & 1-on-1 rooms.');
+                        }}
+                    />
                 )}
 
                 {/* Snap Garment Photo + Enter Product ID / Barcode (POS missing-photo OR not yet in catalogue) */}
@@ -990,7 +1034,10 @@ export default function Catalogue({
                     shop={shop}
                     visit={visit as ShowroomVisitChatContext}
                     initialCircle={circleState}
-                    sessionPreviews={sessionPreviews}
+                    sessionPreviews={sessionPreviewsState}
+                    preferredTab={preferredChatTab}
+                    preferredRoomType={preferredRoomType}
+                    preferredFocusKey={chatFocusKey}
                     open={chatOpen}
                     onClose={() => setChatOpen(false)}
                     onToggleProduct={(code, action) => toggleProductAction(code, action)}

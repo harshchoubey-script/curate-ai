@@ -43,6 +43,98 @@ class MediaStorageService
         }
     }
 
+    /**
+     * Store 1–3 garment angle photos (e.g. Saree Front + Blouse Piece + Pallu, or 3-Piece Suit Vest + Full Coat + Detail)
+     * and build a single multi-panel composite reference image so AI Try-On sees all components accurately.
+     *
+     * @param  array<int, UploadedFile>  $files
+     * @return array{composite_path: string, stored_paths: array<int, string>}
+     */
+    public function buildCompositeGarmentSheet(array $files, string $directory, string $disk = 'local'): array
+    {
+        $storedPaths = [];
+        foreach (array_slice($files, 0, 3) as $file) {
+            $storedPaths[] = $this->storePrivateImage($file, $directory, $disk);
+        }
+
+        if (count($storedPaths) <= 1 || ! function_exists('imagecreatetruecolor')) {
+            return [
+                'composite_path' => $storedPaths[0],
+                'stored_paths' => $storedPaths,
+            ];
+        }
+
+        $images = [];
+        foreach ($storedPaths as $p) {
+            $raw = (string) Storage::disk($disk)->get($p);
+            $im = @imagecreatefromstring($raw);
+            if ($im !== false) {
+                $images[] = $im;
+            }
+        }
+
+        if (count($images) <= 1) {
+            foreach ($images as $im) {
+                imagedestroy($im);
+            }
+
+            return [
+                'composite_path' => $storedPaths[0],
+                'stored_paths' => $storedPaths,
+            ];
+        }
+
+        $canvasW = 1080;
+        $canvasH = 1350;
+        $canvas = imagecreatetruecolor($canvasW, $canvasH);
+        $bg = imagecolorallocate($canvas, 250, 247, 242);
+        imagefill($canvas, 0, 0, $bg);
+
+        $copyFit = function ($src, int $dstX, int $dstY, int $boxW, int $boxH) use ($canvas): void {
+            $sw = max(1, imagesx($src));
+            $sh = max(1, imagesy($src));
+            $scale = min($boxW / $sw, $boxH / $sh);
+            $dw = max(1, (int) round($sw * $scale));
+            $dh = max(1, (int) round($sh * $scale));
+            $ox = $dstX + (int) floor(($boxW - $dw) / 2);
+            $oy = $dstY + (int) floor(($boxH - $dh) / 2);
+            imagecopyresampled($canvas, $src, $ox, $oy, 0, 0, $dw, $dh, $sw, $sh);
+        };
+
+        if (count($images) === 2) {
+            $copyFit($images[0], 20, 20, 620, 1310);
+            $copyFit($images[1], 660, 20, 400, 1310);
+        } else {
+            // 3 views of SAME complex garment: Primary Front (left 60%), Blouse/Vest (top-right), Pallu/Detail (bottom-right)
+            $copyFit($images[0], 20, 20, 630, 1310);
+            $copyFit($images[1], 670, 20, 390, 645);
+            $copyFit($images[2], 670, 685, 390, 645);
+        }
+
+        ob_start();
+        imagejpeg($canvas, null, 90);
+        $jpegBytes = (string) ob_get_clean();
+        imagedestroy($canvas);
+        foreach ($images as $im) {
+            imagedestroy($im);
+        }
+
+        if ($jpegBytes === '') {
+            return [
+                'composite_path' => $storedPaths[0],
+                'stored_paths' => $storedPaths,
+            ];
+        }
+
+        $compositePath = trim($directory, '/').'/composite-'.Str::ulid().'.jpg';
+        Storage::disk($disk)->put($compositePath, $jpegBytes);
+
+        return [
+            'composite_path' => $compositePath,
+            'stored_paths' => $storedPaths,
+        ];
+    }
+
     private function normalizeJpegOrientationAndStripExif(string $realPath, string $bytes): string
     {
         if (function_exists('exif_read_data') && function_exists('imagecreatefromstring')) {

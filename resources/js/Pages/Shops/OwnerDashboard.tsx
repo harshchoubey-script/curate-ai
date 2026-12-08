@@ -1,12 +1,15 @@
 import { Head, Link } from '@inertiajs/react';
 import {
+    AlertTriangle,
     ArrowLeft,
     ArrowUpRight,
     BarChart3,
+    CheckCircle2,
     Heart,
     IndianRupee,
     Phone,
     QrCode,
+    RefreshCw,
     ShoppingBag,
     Sparkles,
     TrendingUp,
@@ -15,7 +18,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { useState } from 'react';
 import AppShell from '@/components/AppShell';
-import { rupees, type ShopSettings } from '@/lib/showroom';
+import { displayPrice, rupees, shopRequest, type ShopSettings } from '@/lib/showroom';
 
 interface CustomerItemDetail {
     code: string;
@@ -41,6 +44,35 @@ interface OwnerCustomerRecord {
     cart_value_inr: number;
 }
 
+interface InventoryInsightsPayload {
+    headline: string;
+    bullets: string[];
+    restock_alerts: Array<{
+        code: string;
+        name: string;
+        rack: string | null;
+        stock_qty: number;
+        available: boolean;
+    }>;
+    audience_breakdown: Array<{
+        audience: string;
+        confirmed_count: number;
+        revenue_inr: number;
+    }>;
+    recent_confirmations: Array<{
+        id: number;
+        code: string;
+        name: string;
+        audience: string;
+        garment_type: string | null;
+        quantity: number;
+        unit_price_inr: number;
+        decision: string;
+        customer_code: string | null;
+        created_at: string | null;
+    }>;
+}
+
 interface Props {
     shop: ShopSettings;
     storefrontUrl: string;
@@ -63,6 +95,7 @@ interface Props {
     categoryDemand: Array<{ category: string; count: number }>;
     funnel: Array<{ stage: string; count: number }>;
     customers: OwnerCustomerRecord[];
+    inventoryInsights?: InventoryInsightsPayload;
 }
 
 export default function OwnerDashboard({
@@ -75,9 +108,22 @@ export default function OwnerDashboard({
     categoryDemand,
     funnel,
     customers,
+    inventoryInsights: initialInsights,
 }: Props) {
     const [search, setSearch] = useState('');
+    const [insights, setInsights] = useState<InventoryInsightsPayload | undefined>(initialInsights);
+    const [refreshingInsights, setRefreshingInsights] = useState(false);
     const base = '/shops/' + shop.slug;
+
+    const refreshAiInsights = async () => {
+        setRefreshingInsights(true);
+        try {
+            const fresh = await shopRequest<InventoryInsightsPayload>(`${base}/owner/ai-insights`);
+            setInsights(fresh);
+        } finally {
+            setRefreshingInsights(false);
+        }
+    };
 
     const filteredCustomers = customers.filter((c) => {
         const q = search.trim().toLowerCase();
@@ -143,6 +189,112 @@ export default function OwnerDashboard({
             </div>
 
             {/* KPI Strip */}
+            {insights && (
+                <section className="mb-6 rounded-3xl border-2 border-[#D4AF37]/50 bg-gradient-to-br from-[#FFFDF7] to-[#FAF5EA] p-5 shadow-xs">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#8B1E3F] px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#F7DF8D]">
+                                <Sparkles className="h-3 w-3" /> AI Inventory &amp; Future Order Insights
+                            </span>
+                            <h2 className="mt-1 text-base font-bold text-[#141115]">{insights.headline}</h2>
+                        </div>
+                        <button
+                            type="button"
+                            disabled={refreshingInsights}
+                            onClick={() => void refreshAiInsights()}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141115] hover:border-[#8B1E3F]"
+                        >
+                            <RefreshCw className={`h-3.5 w-3.5 ${refreshingInsights ? 'animate-spin' : ''}`} />
+                            Refresh AI Brief
+                        </button>
+                    </div>
+
+                    <div className="grid gap-4 lg:grid-cols-12">
+                        <div className="space-y-2 lg:col-span-6">
+                            {insights.bullets.map((b, i) => (
+                                <p
+                                    key={i}
+                                    className="flex items-start gap-2 rounded-2xl border border-[#EFE6D5] bg-white p-3 text-xs leading-relaxed text-[#24201F]"
+                                >
+                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                                    <span>{b}</span>
+                                </p>
+                            ))}
+                        </div>
+
+                        <div className="space-y-3 lg:col-span-3">
+                            <p className="text-xs font-bold text-[#141115]">Sales by Shopper Segment</p>
+                            <div className="grid grid-cols-2 gap-2">
+                                {insights.audience_breakdown.map((ab) => (
+                                    <div
+                                        key={ab.audience}
+                                        className="rounded-2xl border border-[#EFE6D5] bg-white p-2.5 text-xs"
+                                    >
+                                        <p className="text-[11px] font-semibold text-[#6B6168]">{ab.audience}</p>
+                                        <p className="font-bold text-[#141115]">{ab.confirmed_count} sold</p>
+                                        <p className="text-[11px] font-semibold text-[#8B1E3F]">
+                                            {rupees(ab.revenue_inr)}
+                                        </p>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="space-y-2 lg:col-span-3">
+                            <p className="flex items-center gap-1.5 text-xs font-bold text-[#141115]">
+                                <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                                Restock &amp; Low-Stock Alerts
+                            </p>
+                            {insights.restock_alerts.length === 0 ? (
+                                <p className="rounded-2xl border border-[#EFE6D5] bg-white p-3 text-xs text-emerald-800">
+                                    All SKUs have healthy multi-unit stock.
+                                </p>
+                            ) : (
+                                <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                                    {insights.restock_alerts.map((r) => (
+                                        <div
+                                            key={r.code}
+                                            className="flex items-center justify-between rounded-xl border border-amber-200 bg-white px-2.5 py-1.5 text-[11px]"
+                                        >
+                                            <span className="truncate font-semibold text-[#141115]">
+                                                <strong className="font-mono text-[#8B1E3F]">{r.code}</strong> ·{' '}
+                                                {r.name}
+                                            </span>
+                                            <span className="ml-2 shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                                {r.stock_qty === 0 ? 'Sold Out' : `${r.stock_qty} left`}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {insights.recent_confirmations.length > 0 && (
+                        <div className="mt-4 border-t border-[#E8DEC8] pt-3">
+                            <p className="mb-2 text-xs font-bold text-[#141115]">
+                                Recent Customer Try-On Purchase Confirmations &amp; Trial Holds
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                                {insights.recent_confirmations.map((rc) => (
+                                    <span
+                                        key={rc.id}
+                                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                                            rc.decision === 'confirmed'
+                                                ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                                                : 'border-amber-200 bg-amber-50 text-amber-950'
+                                        }`}
+                                    >
+                                        <strong>{rc.decision === 'confirmed' ? 'SOLD' : 'HOLD'}</strong> ·{' '}
+                                        {rc.customer_code || 'Walk-in'} · {rc.audience} · {rc.code} (
+                                        {displayPrice(rc.unit_price_inr)})
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </section>
+            )}
             <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 {[
                     { label: 'Verified Walk-ins', value: kpis.verified_visits, icon: Users },

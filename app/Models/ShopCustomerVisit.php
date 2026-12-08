@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'budget_max',
     'preferred_colour',
     'preferred_category',
+    'audience_preference',
     'status',
     'session_selfie_path',
     'session_selfie_expires_at',

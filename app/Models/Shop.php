@@ -58,6 +58,11 @@ class Shop extends Model
         return $this->hasMany(ShopCircleRoom::class);
     }
 
+    public function purchaseConfirmations(): HasMany
+    {
+        return $this->hasMany(ShopPurchaseConfirmation::class);
+    }
+
     public function monthlyUsage(): int
     {
         return $this->previews()->where('credit_reserved', true)

@@ -29,6 +29,7 @@ class ShopPreviewService
         ?UploadedFile $photo = null,
         ?UploadedFile $garmentPhoto = null,
         ?string $reuseSelfieStoragePath = null,
+        ?string $preStoredGarmentPath = null,
     ): ShopPreview {
         $directory = 'shop-previews/'.Str::ulid();
         $disk = Storage::disk('local');
@@ -50,7 +51,9 @@ class ShopPreviewService
                 throw ValidationException::withMessages(['photo' => 'Upload your photo or select your saved session selfie first.']);
             }
 
-            $uploadedGarmentPath = $garmentPhoto ? $this->media->storePrivateImage($garmentPhoto, $directory) : null;
+            $uploadedGarmentPath = $garmentPhoto
+                ? $this->media->storePrivateImage($garmentPhoto, $directory)
+                : ($preStoredGarmentPath && $disk->exists($preStoredGarmentPath) ? $preStoredGarmentPath : null);
             $preview = DB::transaction(function () use ($shop, $product, $identity, $photoPath, $uploadedGarmentPath, $directory, $disk): ShopPreview {
                 $lockedShop = Shop::lockForUpdate()->findOrFail($shop->id);
                 $product = $lockedShop->products()->lockForUpdate()->findOrFail($product->id);
@@ -123,10 +126,17 @@ class ShopPreviewService
         }
 
         $disk = Storage::disk('local');
+        $angleCount = is_array($preview->product->extra_photos_json) ? count($preview->product->extra_photos_json) : 1;
         $result = $factory->showroomTryOn()->generateLook(
             $disk->path($preview->photo_path),
             $disk->path($preview->garment_path),
-            ['category' => $preview->product->category, 'title' => $preview->product->name],
+            [
+                'category' => $preview->product->category,
+                'audience' => $preview->product->audience ?? 'female',
+                'garment_type' => $preview->product->garment_type ?? $preview->product->category,
+                'multi_angle_composite' => $angleCount > 1,
+                'title' => $preview->product->name,
+            ],
         );
         $path = 'shop-results/'.$preview->public_id.'/'.Str::ulid().'.'.$result->extension;
         if (! $disk->put($path, $result->imageBytes)) {
