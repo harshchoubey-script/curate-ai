@@ -2,13 +2,14 @@ import { router } from '@inertiajs/react';
 import {
     Camera,
     CheckCircle2,
+    ChevronDown,
+    ChevronUp,
     DoorOpen,
+    Grid2x2,
     Heart,
     MessageCircle,
     QrCode,
-    ScanBarcode,
     Search,
-    Send,
     ShieldCheck,
     ShoppingBag,
     SlidersHorizontal,
@@ -27,7 +28,15 @@ import ShowroomChatDock, {
 } from '@/components/ShowroomChatDock';
 import SmartShowroomWizard, { type GarmentCatalogEntry } from '@/components/SmartShowroomWizard';
 import { Pages, StorefrontLayout } from '@/components/ShowroomLayout';
-import { displayPrice, rupees, shopRequest, type ShopBrand, type ShopPage, type StockItem } from '@/lib/showroom';
+import UpiPaymentModal from '@/components/UpiPaymentModal';
+import {
+    displayPrice,
+    isShopFeatureEnabled,
+    shopRequest,
+    type ShopBrand,
+    type ShopPage,
+    type StockItem,
+} from '@/lib/showroom';
 
 interface ChatProductCard {
     code: string;
@@ -99,10 +108,10 @@ interface CatalogueProps {
 
 const BUDGET_RANGES: Array<{ label: string; min: number | null; max: number | null }> = [
     { label: 'All Budgets', min: null, max: null },
-    { label: 'Under ₹6,000', min: null, max: 6000 },
-    { label: '₹6,000 – ₹15,000', min: 6000, max: 15000 },
-    { label: '₹15,000 – ₹25,000', min: 15000, max: 25000 },
-    { label: '₹25,000+', min: 25000, max: null },
+    { label: 'Under ₹6k', min: null, max: 6000 },
+    { label: '₹6k – ₹15k', min: 6000, max: 15000 },
+    { label: '₹15k – ₹25k', min: 15000, max: 25000 },
+    { label: '₹25k+', min: 25000, max: null },
 ];
 
 const COLOUR_DOTS: Record<string, string> = {
@@ -146,12 +155,33 @@ export default function Catalogue({
     otpDemoMode = true,
     otpResendCooldown = 45,
 }: CatalogueProps) {
+    const wizardEnabled = isShopFeatureEnabled(shop, 'smart_tryon_wizard') && garmentCatalog.length > 0;
+    const catalogueEnabled = isShopFeatureEnabled(shop, 'catalogue_drawer');
+    const familyChatEnabled = isShopFeatureEnabled(shop, 'family_circle_chat');
+    const floorChatEnabled = isShopFeatureEnabled(shop, 'floor_salesman_chat');
+    const anyChatEnabled = familyChatEnabled || floorChatEnabled;
+    const upiEnabled = isShopFeatureEnabled(shop, 'upi_online_payment');
+    const snapEnabled = isShopFeatureEnabled(shop, 'customer_snap_product');
+    const otpGateEnabled = isShopFeatureEnabled(shop, 'otp_gate_banner');
+
+    const hasUrlFilterQuery =
+        typeof window !== 'undefined' &&
+        /([?&])(min_price|max_price|colour|category|catalogue_page)=/.test(window.location.search);
+
+    // Catalogue is tucked behind a button by default on Home, unless URL filters are active or wizard is disabled
+    const [catalogueOpen, setCatalogueOpen] = useState<boolean>(() => !wizardEnabled || hasUrlFilterQuery);
+    const [filtersOpen, setFiltersOpen] = useState<boolean>(hasUrlFilterQuery);
+    const [otpExpanded, setOtpExpanded] = useState<boolean>(false);
+
     const [visit, setVisit] = useState<CustomerVisitState | null>(initialVisit);
     const [circleState, setCircleState] = useState<CircleStatePayload | null>(initialCircle);
     const [sessionPreviewsState, setSessionPreviewsState] = useState<SessionPreviewOption[]>(initialSessionPreviews);
-    const [preferredChatTab, setPreferredChatTab] = useState<'owner' | 'circle'>('owner');
+    const [preferredChatTab, setPreferredChatTab] = useState<'owner' | 'circle'>(
+        floorChatEnabled ? 'owner' : 'circle',
+    );
     const [preferredRoomType, setPreferredRoomType] = useState<'group' | 'direct'>('group');
     const [chatFocusKey, setChatFocusKey] = useState(0);
+
     const [phone, setPhone] = useState('');
     const [customerName, setCustomerName] = useState('');
     const [otpSent, setOtpSent] = useState(false);
@@ -161,6 +191,7 @@ export default function Catalogue({
     const [otpCooldown, setOtpCooldown] = useState(0);
     const [otpBusy, setOtpBusy] = useState(false);
     const [otpError, setOtpError] = useState('');
+
     const [scannerOpen, setScannerOpen] = useState(false);
     const [counterPassOpen, setCounterPassOpen] = useState(false);
 
@@ -171,7 +202,11 @@ export default function Catalogue({
 
     const [chatOpen, setChatOpen] = useState(false);
     const [cartOpen, setCartOpen] = useState(false);
+    const [cartUpiOpen, setCartUpiOpen] = useState(false);
+    const [cartPayBusy, setCartPayBusy] = useState(false);
+    const [cartPayNotice, setCartPayNotice] = useState('');
     const [togglingCode, setTogglingCode] = useState<string | null>(null);
+
     const [snapOpen, setSnapOpen] = useState(false);
     const [snapCode, setSnapCode] = useState('');
     const [snapName, setSnapName] = useState('');
@@ -200,6 +235,14 @@ export default function Catalogue({
         const t = window.setTimeout(() => setOtpCooldown((c) => Math.max(0, c - 1)), 1000);
         return () => window.clearTimeout(t);
     }, [otpCooldown]);
+
+    const requireOtpFocus = (msg: string) => {
+        setOtpExpanded(true);
+        setOtpError(msg);
+        window.setTimeout(() => {
+            document.getElementById('otp-gate')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 60);
+    };
 
     const requestOtpCode = async () => {
         setOtpBusy(true);
@@ -243,19 +286,17 @@ export default function Catalogue({
                 verified: boolean;
                 customer_visit: CustomerVisitState;
                 circle?: CircleStatePayload;
-            }>(
-                `/s/${shop.slug}/otp/verify`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone, otp, name: customerName || null }),
-                },
-            );
+            }>(`/s/${shop.slug}/otp/verify`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone, otp, name: customerName || null }),
+            });
             setVisit(res.customer_visit);
             if (res.circle) {
                 setCircleState(res.circle);
             }
             setOtpSent(false);
+            setOtpExpanded(false);
         } catch (ex) {
             setOtpError((ex as Error).message);
         } finally {
@@ -268,6 +309,7 @@ export default function Catalogue({
         setMaxPrice(nextMax);
         setSelectedColour(nextColour);
         setSelectedCategory(nextCat);
+        setCatalogueOpen(true);
 
         if (visit) {
             void shopRequest<{ customer_visit: CustomerVisitState }>(`/s/${shop.slug}/preferences`, {
@@ -296,7 +338,7 @@ export default function Catalogue({
 
     const toggleProductAction = async (code: string, action: 'like' | 'cart') => {
         if (!visit) {
-            setOtpError('Verify your mobile number via OTP above to save likes and add items to cart.');
+            requireOtpFocus('Verify your mobile number via OTP to save likes and add items to your tray.');
             return;
         }
         setTogglingCode(`${code}:${action}`);
@@ -315,10 +357,40 @@ export default function Catalogue({
         }
     };
 
+    const submitCartUpiOrder = async ({ upiTxnRef, notes }: { upiTxnRef: string; notes: string }) => {
+        if (!visit || visit.cart_items.length === 0) return;
+        setCartPayBusy(true);
+        setCartPayNotice('');
+        try {
+            const res = await shopRequest<{
+                message: string;
+                customer_visit: CustomerVisitState | null;
+            }>(`/s/${shop.slug}/confirm-purchase`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    product_codes: visit.cart_items.slice(0, 5).map((i) => i.code),
+                    decision: 'confirmed',
+                    payment_method: 'upi_qr',
+                    upi_txn_ref: upiTxnRef || null,
+                    notes: notes || null,
+                }),
+            });
+            setCartPayNotice(res.message);
+            if (res.customer_visit) {
+                setVisit(res.customer_visit);
+            }
+            setCartUpiOpen(false);
+            router.reload({ only: ['products'] });
+        } finally {
+            setCartPayBusy(false);
+        }
+    };
+
     const handleSnapLookup = async (e: FormEvent) => {
         e.preventDefault();
         if (!visit) {
-            setOtpError('Verify your mobile number via OTP above first.');
+            requireOtpFocus('Verify your mobile number via OTP first.');
             return;
         }
         setSnapBusy(true);
@@ -353,200 +425,156 @@ export default function Catalogue({
         }
     };
 
+    const headerAction = visit ? (
+        <div className="flex items-center gap-1.5">
+            <button
+                type="button"
+                onClick={() => setCounterPassOpen(true)}
+                className="nm-btn min-h-[38px] px-3 py-1 text-xs"
+                title="Show Counter Pass QR"
+            >
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                <span className="font-mono">{visit.customer_code}</span>
+                <QrCode className="h-3.5 w-3.5 text-[#8B1E3F]" />
+            </button>
+        </div>
+    ) : otpGateEnabled ? (
+        <button
+            type="button"
+            onClick={() => setOtpExpanded((v) => !v)}
+            className="nm-btn min-h-[38px] px-3 py-1 text-xs text-[#8B1E3F]"
+        >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+            Get Pass
+        </button>
+    ) : null;
+
     return (
-        <StorefrontLayout shop={shop} title="Catalogue">
-            <div className="space-y-5">
-                {/* Header & Customer Pass */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="font-[var(--font-display)] text-2xl font-bold text-[#141115]">
-                            In the showroom
-                        </h1>
-                        <p className="text-xs text-[#6B6168]">
-                            {products.total} available {products.total === 1 ? 'piece' : 'pieces'}
-                        </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={() => setScannerOpen(true)}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141115] hover:border-[#8B1E3F]"
-                        >
-                            <ScanBarcode className="h-3.5 w-3.5 text-[#8B1E3F]" />
-                            Scan Barcode / QR
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setSnapOpen((v) => !v)}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-[#8B1E3F]/35 bg-[#FDF7F8] px-3.5 py-1.5 text-xs font-semibold text-[#8B1E3F] hover:bg-[#F7EBEF]"
-                        >
-                            <Camera className="h-3.5 w-3.5" />
-                            Upload Code + Photo (Not in Catalogue)
-                        </button>
-
-                        {visit && (
-                            <>
-                                <button
-                                    type="button"
-                                    onClick={() => setCounterPassOpen(true)}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#141115] px-3.5 py-1.5 text-xs font-bold text-[#F7DF8D] hover:bg-[#2A2428]"
-                                    title="Show scannable Counter Pass QR for salesmen & billing"
-                                >
-                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                                    ID: {visit.customer_code}
-                                    <QrCode className="h-3.5 w-3.5 text-[#F7DF8D]" />
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setCartOpen((v) => !v)}
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141115] hover:border-[#8B1E3F]"
-                                >
-                                    <ShoppingBag className="h-3.5 w-3.5 text-[#8B1E3F]" />
-                                    Cart ({visit.cart_codes.length})
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setChatOpen((v) => !v)}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#8B1E3F] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#6B132E]"
-                                >
-                                    <MessageCircle className="h-3.5 w-3.5" />
-                                    Chats (Owner + Family)
-                                    {visit.unread_from_salesman > 0 && (
-                                        <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[10px] font-bold text-[#141115]">
-                                            {visit.unread_from_salesman}
-                                        </span>
-                                    )}
-                                </button>
-                            </>
-                        )}
-                    </div>
-                </div>
-
+        <StorefrontLayout shop={shop} title="Smart Showroom" hideDefaultNav action={headerAction}>
+            <div className="space-y-4">
                 {/* Live Trial Room Assignment Banner */}
                 {visit && visit.trial_room_status && visit.trial_room_status !== 'none' && (
                     <div
-                        className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold ${
-                            visit.trial_room_status === 'ready'
-                                ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
-                                : 'border-amber-200 bg-amber-50 text-amber-950'
+                        className={`nm-card-sm flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs font-semibold ${
+                            visit.trial_room_status === 'ready' ? 'text-emerald-950' : 'text-amber-950'
                         }`}
                     >
                         <span className="inline-flex items-center gap-2">
                             <DoorOpen className="h-4 w-4 text-[#8B1E3F]" />
                             {visit.trial_room_status === 'ready'
-                                ? `${visit.trial_room || 'Trial Cabin'} is READY for you! Your ${visit.cart_codes.length} shortlisted piece(s) are waiting.`
+                                ? `${visit.trial_room || 'Trial Cabin'} is READY! Your ${visit.cart_codes.length} shortlisted piece(s) are waiting.`
                                 : visit.trial_room_status === 'in_room'
-                                  ? `Currently inside ${visit.trial_room || 'Trial Cabin'} (${visit.customer_code}).`
-                                  : `Queued for ${visit.trial_room || 'Trial Cabin'} — floor staff are pulling your sarees.`}
+                                  ? `Inside ${visit.trial_room || 'Trial Cabin'} (${visit.customer_code}).`
+                                  : `Queued for ${visit.trial_room || 'Trial Cabin'} — staff pulling your outfits.`}
                         </span>
                         <button
                             type="button"
                             onClick={() => setCounterPassOpen(true)}
-                            className="rounded-full bg-[#141115] px-3 py-1 text-[11px] font-bold text-[#F7DF8D]"
+                            className="nm-btn-primary min-h-[34px] px-3 py-1 text-[11px]"
                         >
-                            Show Counter Pass QR
+                            Counter Pass QR
                         </button>
                     </div>
                 )}
 
-                {/* Step 1: Mobile + OTP Verification Gate */}
-                {!visit && (
-                    <section id="otp-gate" className="rounded-3xl border border-[#E7DED1] bg-white p-5 shadow-xs">
-                        <div className="mb-3 flex items-start justify-between gap-3">
-                            <div>
-                                <p className="text-[11px] font-bold uppercase tracking-wider text-[#8B1E3F]">
-                                    Welcome to {shop.name}
-                                </p>
-                                <h2 className="text-base font-bold text-[#141115]">
-                                    Verify mobile number via OTP to start
-                                </h2>
-                                <p className="text-xs text-[#6B6168]">
-                                    You’ll get a private Customer ID (e.g. CUST-4821). Floor salesmen only see your ID,
-                                    range, colour &amp; cart — never your mobile number.
-                                </p>
-                            </div>
-                            <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-700" />
-                        </div>
-
-                        {!otpSent ? (
-                            <form onSubmit={handleSendOtp} className="grid gap-3 sm:grid-cols-12">
-                                <input
-                                    type="text"
-                                    placeholder="Your name (optional)"
-                                    value={customerName}
-                                    onChange={(e) => setCustomerName(e.target.value)}
-                                    className="rounded-xl border border-[#DFD4C5] px-3.5 py-2.5 text-sm sm:col-span-4"
-                                />
-                                <input
-                                    type="tel"
-                                    required
-                                    placeholder="Mobile number (e.g. 9876543210)"
-                                    value={phone}
-                                    onChange={(e) => setPhone(e.target.value)}
-                                    className="rounded-xl border border-[#DFD4C5] px-3.5 py-2.5 text-sm sm:col-span-5"
-                                />
-                                <button
-                                    type="submit"
-                                    disabled={otpBusy}
-                                    className="rounded-full bg-[#8B1E3F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#6B132E] disabled:opacity-50 sm:col-span-3"
-                                >
-                                    {otpBusy ? 'Sending…' : 'Send OTP'}
-                                </button>
-                            </form>
-                        ) : (
-                            <form onSubmit={handleVerifyOtp} className="space-y-3">
-                                {demoOtp && otpDemoMode && (
-                                    <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900">
-                                        Demo OTP ({otpChannel}):{' '}
-                                        <span className="font-mono text-sm font-bold">{demoOtp}</span>
-                                    </div>
-                                )}
-                                <div className="flex flex-wrap items-center gap-2.5">
-                                    <input
-                                        type="text"
-                                        inputMode="numeric"
-                                        maxLength={6}
-                                        required
-                                        placeholder="Enter 6-digit OTP"
-                                        value={otp}
-                                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                        className="w-48 rounded-xl border border-[#DFD4C5] px-3.5 py-2 text-center font-mono text-base font-bold tracking-widest"
-                                    />
-                                    <button
-                                        type="submit"
-                                        disabled={otpBusy || otp.length !== 6}
-                                        className="rounded-full bg-[#8B1E3F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#6B132E] disabled:opacity-50"
-                                    >
-                                        {otpBusy ? 'Verifying…' : 'Verify & Enter'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={otpBusy || otpCooldown > 0}
-                                        onClick={() => void requestOtpCode()}
-                                        className="rounded-full border border-[#DFD4C5] bg-white px-3.5 py-2 text-xs font-semibold text-[#141115] disabled:opacity-50"
-                                    >
-                                        {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setOtpSent(false);
-                                            setOtp('');
-                                        }}
-                                        className="text-xs font-semibold text-[#6B6168] hover:text-[#141115]"
-                                    >
-                                        Change number
-                                    </button>
+                {/* Compact Collapsible Mobile OTP Pass Bar (Uncluttered!) */}
+                {!visit && otpGateEnabled && (
+                    <section id="otp-gate" className="nm-card-sm p-3.5 sm:p-4">
+                        <button
+                            type="button"
+                            onClick={() => setOtpExpanded((v) => !v)}
+                            className="flex w-full items-center justify-between gap-2 text-left"
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#8B1E3F]/10 text-[#8B1E3F]">
+                                    <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                                </span>
+                                <div>
+                                    <p className="text-xs font-bold text-[#141115]">
+                                        Unlock Private Pass &amp; Family Chat (OTP)
+                                    </p>
+                                    <p className="text-[11px] text-[#6B6168]">
+                                        Salesmen see only your ID code — never your mobile number
+                                    </p>
                                 </div>
-                            </form>
+                            </div>
+                            <span className="nm-btn min-h-[34px] px-2.5 py-1 text-[11px]">
+                                {otpExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : 'Verify'}
+                            </span>
+                        </button>
+
+                        {(otpExpanded || otpSent || otpError !== '') && (
+                            <div className="mt-3 border-t border-[#E4DDD1] pt-3">
+                                {!otpSent ? (
+                                    <form onSubmit={handleSendOtp} className="grid gap-2.5 sm:grid-cols-12">
+                                        <input
+                                            type="text"
+                                            placeholder="Name (optional)"
+                                            value={customerName}
+                                            onChange={(e) => setCustomerName(e.target.value)}
+                                            className="nm-input text-xs sm:col-span-4"
+                                        />
+                                        <input
+                                            type="tel"
+                                            required
+                                            placeholder="Mobile number (e.g. 9876543210)"
+                                            value={phone}
+                                            onChange={(e) => setPhone(e.target.value)}
+                                            className="nm-input text-xs sm:col-span-5"
+                                        />
+                                        <button
+                                            type="submit"
+                                            disabled={otpBusy}
+                                            className="nm-btn-primary text-xs sm:col-span-3"
+                                        >
+                                            {otpBusy ? 'Sending…' : 'Send OTP'}
+                                        </button>
+                                    </form>
+                                ) : (
+                                    <form onSubmit={handleVerifyOtp} className="space-y-2.5">
+                                        {demoOtp && otpDemoMode && (
+                                            <div className="nm-inset inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-emerald-900">
+                                                Demo OTP ({otpChannel}):{' '}
+                                                <span className="font-mono text-sm font-extrabold">{demoOtp}</span>
+                                            </div>
+                                        )}
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                maxLength={6}
+                                                required
+                                                placeholder="6-digit OTP"
+                                                value={otp}
+                                                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                                className="nm-input w-40 text-center font-mono text-sm font-bold tracking-widest"
+                                            />
+                                            <button
+                                                type="submit"
+                                                disabled={otpBusy || otp.length !== 6}
+                                                className="nm-btn-primary text-xs"
+                                            >
+                                                {otpBusy ? 'Verifying…' : 'Verify Pass'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={otpBusy || otpCooldown > 0}
+                                                onClick={() => void requestOtpCode()}
+                                                className="nm-btn text-xs"
+                                            >
+                                                {otpCooldown > 0 ? `Resend (${otpCooldown}s)` : 'Resend'}
+                                            </button>
+                                        </div>
+                                    </form>
+                                )}
+                                {otpError && <p className="mt-2 text-xs font-semibold text-red-700">{otpError}</p>}
+                            </div>
                         )}
-                        {otpError && <p className="mt-2 text-xs font-medium text-red-600">{otpError}</p>}
                     </section>
                 )}
 
-                {/* Guided 5-Step Smart Showroom Flow: 1. Code Scan -> 2. Kids/Teen/Female/Male -> 3. Garment & 3-Photo/Compare -> 4. Pairing -> 5. Confirm Purchase */}
-                {garmentCatalog.length > 0 && (
+                {/* MAIN FEATURE ON HOME PAGE: Guided Smart AI Try-On Studio */}
+                {wizardEnabled && (
                     <SmartShowroomWizard
                         shop={shop}
                         garmentCatalog={garmentCatalog}
@@ -557,10 +585,12 @@ export default function Catalogue({
                         circleState={circleState}
                         onCircleUpdated={(nextCircle, roomType) => {
                             setCircleState(nextCircle);
-                            setPreferredChatTab('circle');
-                            setPreferredRoomType(roomType);
-                            setChatFocusKey((k) => k + 1);
-                            setChatOpen(true);
+                            if (familyChatEnabled) {
+                                setPreferredChatTab('circle');
+                                setPreferredRoomType(roomType);
+                                setChatFocusKey((k) => k + 1);
+                                setChatOpen(true);
+                            }
                         }}
                         onSessionPreviewsAdded={(newOnes) => {
                             setSessionPreviewsState((prev) => {
@@ -575,72 +605,128 @@ export default function Catalogue({
                                 setVisit(nextVisit as CustomerVisitState);
                             }
                         }}
-                        onRequireOtp={() => {
-                            document.getElementById('otp-gate')?.scrollIntoView({ behavior: 'smooth' });
-                            setOtpError('Verify your mobile number via OTP above to share looks in your Family & 1-on-1 rooms.');
-                        }}
+                        onRequireOtp={() =>
+                            requireOtpFocus(
+                                'Verify your mobile number via OTP above to share looks in your Family & 1-on-1 rooms.',
+                            )
+                        }
                     />
                 )}
 
-                {/* Snap Garment Photo + Enter Product ID / Barcode (POS missing-photo OR not yet in catalogue) */}
-                {snapOpen && (
-                    <section className="space-y-3 rounded-3xl border border-[#8B1E3F]/25 bg-white p-5 shadow-xs">
+                {/* Simple Action Launcher Bar: Catalogue Behind Button + Secondary Tools */}
+                <div className="nm-card-sm flex flex-wrap items-center justify-between gap-2.5 p-3.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {catalogueEnabled && (
+                            <button
+                                type="button"
+                                aria-pressed={catalogueOpen}
+                                onClick={() => setCatalogueOpen((v) => !v)}
+                                className={catalogueOpen ? 'nm-btn-primary text-xs' : 'nm-btn text-xs'}
+                            >
+                                <Grid2x2 className="h-4 w-4" />
+                                {catalogueOpen
+                                    ? 'Hide Showroom Catalogue'
+                                    : `Open Showroom Catalogue (${products.total})`}
+                                {catalogueOpen ? (
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                            </button>
+                        )}
+
+                        {snapEnabled && (
+                            <button
+                                type="button"
+                                aria-pressed={snapOpen}
+                                onClick={() => setSnapOpen((v) => !v)}
+                                className="nm-btn text-xs"
+                            >
+                                <Camera className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                {snapOpen ? 'Close Rack Upload' : 'Try Unlisted Rack Piece'}
+                            </button>
+                        )}
+                    </div>
+
+                    {visit && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setCartOpen((v) => !v)}
+                                className="nm-btn text-xs"
+                            >
+                                <ShoppingBag className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                Tray ({visit.cart_codes.length})
+                            </button>
+                            {upiEnabled && visit.cart_items.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setCartUpiOpen(true)}
+                                    className="nm-btn-primary text-xs"
+                                >
+                                    <QrCode className="h-3.5 w-3.5" />
+                                    Pay UPI QR
+                                </button>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {cartPayNotice && (
+                    <div className="nm-card-sm flex items-center gap-2 px-4 py-3 text-xs font-bold text-emerald-900">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                        <span>{cartPayNotice}</span>
+                    </div>
+                )}
+
+                {/* Unlisted Rack Garment Upload Sheet (Only when tapped) */}
+                {snapEnabled && snapOpen && (
+                    <section className="nm-card space-y-3 p-4 sm:p-5">
                         <div className="flex items-start justify-between gap-3">
                             <div>
-                                <p className="text-[11px] font-bold uppercase tracking-wider text-[#8B1E3F]">
-                                    Item not updated in POS / Catalogue yet?
+                                <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#8B1E3F]">
+                                    Not in Catalogue Yet?
                                 </p>
                                 <h2 className="text-sm font-bold text-[#141115]">
-                                    Upload Product Code &amp; Outfit Photo to Try AI Immediately
+                                    Snap Tag Code &amp; Outfit Photo to Try AI Immediately
                                 </h2>
-                                <p className="text-xs text-[#6B6168]">
-                                    Works both for POS items missing an image (e.g. KSH-126) and floor pieces not yet
-                                    added to the online catalogue. Staff / Owner approve it cleanly later.
-                                </p>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setSnapOpen(false)}
-                                className="rounded-full p-1 text-[#6B6168] hover:bg-[#FAF7F2]"
+                                className="nm-btn h-8 min-h-0 w-8 p-0"
                             >
                                 <X className="h-4 w-4" />
                             </button>
                         </div>
 
-                        {!visit && (
-                            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-                                Verify your mobile number via OTP above first so we can link this outfit to your private
-                                Customer ID and AI Try-On session.
-                            </p>
-                        )}
-
-                        <form onSubmit={handleSnapLookup} className="grid gap-3 sm:grid-cols-12">
+                        <form onSubmit={handleSnapLookup} className="grid gap-2.5 sm:grid-cols-12">
                             <input
                                 type="file"
                                 accept="image/jpeg,image/png,image/webp"
                                 capture="environment"
                                 onChange={(e) => setSnapFile(e.target.files?.[0] || null)}
-                                className="rounded-xl border border-dashed border-[#CBBBA6] bg-[#FAF7F2] p-2 text-xs file:mr-2.5 file:rounded-full file:border-0 file:bg-[#8B1E3F] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-white sm:col-span-6"
+                                className="nm-input text-xs file:mr-2 file:rounded-full file:border-0 file:bg-[#8B1E3F] file:px-3 file:py-1 file:text-xs file:font-bold file:text-white sm:col-span-6"
                             />
                             <input
                                 type="text"
                                 required
                                 value={snapCode}
                                 onChange={(e) => setSnapCode(e.target.value)}
-                                placeholder="Product ID or Barcode (e.g. KSH-126 or new tag code)"
-                                className="rounded-xl border border-[#DFD4C5] px-3.5 py-2 text-sm font-mono sm:col-span-6"
+                                placeholder="Product Code or Barcode (e.g. KSH-126)"
+                                className="nm-input font-mono text-xs sm:col-span-6"
                             />
                             <input
                                 type="text"
                                 value={snapName}
                                 onChange={(e) => setSnapName(e.target.value)}
-                                placeholder="Outfit name (optional, if not in catalogue yet)"
-                                className="rounded-xl border border-[#DFD4C5] px-3.5 py-2 text-xs sm:col-span-5"
+                                placeholder="Outfit name (optional)"
+                                className="nm-input text-xs sm:col-span-5"
                             />
                             <select
                                 value={snapCategory}
                                 onChange={(e) => setSnapCategory(e.target.value)}
-                                className="rounded-xl border border-[#DFD4C5] px-3 py-2 text-xs sm:col-span-4"
+                                className="nm-input text-xs sm:col-span-4"
                             >
                                 <option value="saree">Saree</option>
                                 <option value="bridal_lehenga">Bridal Lehenga</option>
@@ -651,218 +737,80 @@ export default function Catalogue({
                             </select>
                             <button
                                 type="submit"
-                                disabled={snapBusy || !snapCode.trim() || !visit}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#8B1E3F] px-4 py-2 text-xs font-bold text-white hover:bg-[#6B132E] disabled:opacity-50 sm:col-span-3"
+                                disabled={snapBusy || !snapCode.trim()}
+                                className="nm-btn-primary text-xs sm:col-span-3"
                             >
                                 <Search className="h-3.5 w-3.5" />
-                                {snapBusy ? 'Saving…' : 'Upload & Try AI'}
+                                {snapBusy ? 'Saving…' : 'Upload & Try'}
                             </button>
                         </form>
 
-                        {snapError && <p className="text-xs font-medium text-red-600">{snapError}</p>}
+                        {snapError && <p className="text-xs font-semibold text-red-700">{snapError}</p>}
 
                         {snappedResult && visit && (
-                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-3">
+                            <div className="nm-inset flex flex-wrap items-center justify-between gap-3 p-3">
                                 <div className="flex items-center gap-3">
                                     <img
                                         src={snappedResult.product.photo_url}
                                         alt={snappedResult.product.name}
-                                        className="h-16 w-16 rounded-xl bg-white object-cover"
+                                        className="h-14 w-14 rounded-xl bg-white object-cover"
                                     />
                                     <div>
                                         <p className="font-mono text-xs font-bold text-[#8B1E3F]">
                                             <Tag className="mr-1 inline h-3 w-3" />
                                             {snappedResult.product.code}
-                                            {snappedResult.product.barcode
-                                                ? ` · ${snappedResult.product.barcode}`
-                                                : ''}
                                         </p>
                                         <p className="text-sm font-bold text-[#141115]">{snappedResult.product.name}</p>
                                         <p className="text-xs text-[#4F474C]">
                                             {displayPrice(snappedResult.product.price_inr)}
-                                            {snappedResult.product.colour ? ` · ${snappedResult.product.colour}` : ''}
-                                            {snappedResult.createdFromSnap
-                                                ? ' · Added from your photo (Pending Staff Approval)'
-                                                : snappedResult.fallbackSaved
-                                                  ? ' · Customer preview saved (Pending Approval)'
-                                                  : ''}
                                         </p>
                                     </div>
                                 </div>
-
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => void toggleProductAction(snappedResult.product.code, 'like')}
-                                        className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold ${
-                                            visit.liked_codes.includes(snappedResult.product.code)
-                                                ? 'border-[#8B1E3F] bg-[#FDF7F8] text-[#8B1E3F]'
-                                                : 'border-[#DFD4C5] bg-white text-[#4F474C]'
-                                        }`}
-                                    >
-                                        <Heart
-                                            className={`h-3.5 w-3.5 ${
-                                                visit.liked_codes.includes(snappedResult.product.code)
-                                                    ? 'fill-[#8B1E3F]'
-                                                    : ''
-                                            }`}
-                                        />
-                                        {visit.liked_codes.includes(snappedResult.product.code) ? 'Liked' : 'Like'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => void toggleProductAction(snappedResult.product.code, 'cart')}
-                                        className="inline-flex items-center gap-1 rounded-full bg-[#141115] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#332C28]"
-                                    >
-                                        <ShoppingBag className="h-3.5 w-3.5" />
-                                        {visit.cart_codes.includes(snappedResult.product.code)
-                                            ? 'In Cart'
-                                            : 'Add to Cart'}
-                                    </button>
-                                    <a
-                                        href={`${snappedResult.product.url}#try-on`}
-                                        className="inline-flex items-center gap-1 rounded-full bg-[#8B1E3F] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#6B132E]"
-                                    >
-                                        <Sparkles className="h-3.5 w-3.5" /> Try AI Now
-                                    </a>
-                                </div>
+                                <a href={`${snappedResult.product.url}#try-on`} className="nm-btn-primary text-xs">
+                                    <Sparkles className="h-3.5 w-3.5" /> Try AI Now
+                                </a>
                             </div>
                         )}
                     </section>
                 )}
 
-                {/* Step 2: Select Price Range & Colour */}
-                <section className="space-y-3 rounded-3xl border border-[#E7DED1] bg-white p-4 shadow-xs">
-                    <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#8B1E3F]">
-                            <SlidersHorizontal className="h-3.5 w-3.5" />
-                            Select Budget Range &amp; Colour
-                        </span>
-                        {(minPrice !== null || maxPrice !== null || selectedColour !== 'all' || selectedCategory !== 'all') && (
-                            <button
-                                type="button"
-                                onClick={() => applyFilters(null, null, 'all', 'all')}
-                                className="text-xs font-semibold text-[#6B6168] hover:text-[#8B1E3F]"
-                            >
-                                Reset filters
-                            </button>
-                        )}
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                        {BUDGET_RANGES.map((range) => {
-                            const active = minPrice === range.min && maxPrice === range.max;
-                            return (
-                                <button
-                                    key={range.label}
-                                    type="button"
-                                    onClick={() => applyFilters(range.min, range.max, selectedColour, selectedCategory)}
-                                    className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                                        active
-                                            ? 'bg-[#8B1E3F] text-white'
-                                            : 'border border-[#E7DED1] bg-[#FAF7F2] text-[#4F474C] hover:border-[#8B1E3F]'
-                                    }`}
-                                >
-                                    {range.label}
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    {filterOptions.colours.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                                type="button"
-                                onClick={() => applyFilters(minPrice, maxPrice, 'all', selectedCategory)}
-                                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                                    selectedColour === 'all'
-                                        ? 'bg-[#141115] text-white'
-                                        : 'border border-[#E7DED1] bg-white text-[#4F474C]'
-                                }`}
-                            >
-                                All Colours
-                            </button>
-                            {filterOptions.colours.map((col) => {
-                                const active = selectedColour.toLowerCase() === col.toLowerCase();
-                                return (
-                                    <button
-                                        key={col}
-                                        type="button"
-                                        onClick={() => applyFilters(minPrice, maxPrice, col, selectedCategory)}
-                                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
-                                            active
-                                                ? 'bg-[#141115] text-white'
-                                                : 'border border-[#E7DED1] bg-white text-[#4F474C] hover:border-[#141115]'
-                                        }`}
-                                    >
-                                        <span
-                                            className="h-2.5 w-2.5 rounded-full border border-black/15"
-                                            style={{ backgroundColor: colourDotHex(col) }}
-                                        />
-                                        {col}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    )}
-
-                    {filterOptions.categories.length > 1 && (
-                        <div className="flex flex-wrap gap-1.5">
-                            <button
-                                type="button"
-                                onClick={() => applyFilters(minPrice, maxPrice, selectedColour, 'all')}
-                                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                                    selectedCategory === 'all'
-                                        ? 'bg-[#F5EBD6] text-[#6F5010]'
-                                        : 'text-[#6B6168] hover:bg-[#FAF7F2]'
-                                }`}
-                            >
-                                All Types
-                            </button>
-                            {filterOptions.categories.map((cat) => (
-                                <button
-                                    key={cat}
-                                    type="button"
-                                    onClick={() => applyFilters(minPrice, maxPrice, selectedColour, cat)}
-                                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize ${
-                                        selectedCategory === cat
-                                            ? 'bg-[#F5EBD6] text-[#6F5010]'
-                                            : 'text-[#6B6168] hover:bg-[#FAF7F2]'
-                                    }`}
-                                >
-                                    {cat.replace('_', ' ')}
-                                </button>
-                            ))}
-                        </div>
-                    )}
-                </section>
-
-                {/* Expandable In-Store Cart Drawer */}
+                {/* Expandable Showroom Cart / Tray + UPI QR Checkout */}
                 {visit && cartOpen && (
-                    <section className="rounded-3xl border border-[#D4AF37]/40 bg-white p-4 shadow-sm">
-                        <div className="mb-3 flex items-center justify-between">
+                    <section className="nm-card space-y-3 p-4 sm:p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                             <h2 className="text-sm font-bold text-[#141115]">
-                                Your Showroom Cart ({visit.cart_items.length})
+                                Your Showroom Tray ({visit.cart_items.length})
                             </h2>
-                            <button
-                                type="button"
-                                onClick={() => setCartOpen(false)}
-                                className="rounded-full p-1 text-[#6B6168] hover:bg-[#FAF7F2]"
-                            >
-                                <X className="h-4 w-4" />
-                            </button>
+                            <div className="flex items-center gap-2">
+                                {upiEnabled && visit.cart_items.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setCartUpiOpen(true)}
+                                        className="nm-btn-primary min-h-[36px] px-3.5 py-1 text-xs"
+                                    >
+                                        <QrCode className="h-3.5 w-3.5" /> Pay Tray via UPI QR
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setCartOpen(false)}
+                                    className="nm-btn h-8 min-h-0 w-8 p-0"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
                         </div>
+
                         {visit.cart_items.length === 0 ? (
                             <p className="text-xs text-[#6B6168]">
-                                Tap <strong>Add to Cart</strong> on any piece below and our floor team will bring it from
-                                the shelf for you.
+                                Your tray is empty. Open the catalogue or try-on studio to shortlist pieces.
                             </p>
                         ) : (
                             <div className="grid gap-2.5 sm:grid-cols-2">
                                 {visit.cart_items.map((item) => (
                                     <div
                                         key={item.code}
-                                        className="flex items-center justify-between gap-3 rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-2.5"
+                                        className="nm-card-sm flex items-center justify-between gap-3 p-2.5"
                                     >
                                         <div className="flex min-w-0 items-center gap-2.5">
                                             <img
@@ -875,8 +823,8 @@ export default function Catalogue({
                                                 <p className="text-[11px] text-[#6B6168]">
                                                     {item.code} · {displayPrice(item.price_inr)}
                                                 </p>
-                                                <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold capitalize text-[#8B1E3F]">
-                                                    Status: {item.salesman_status}
+                                                <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-bold capitalize text-[#8B1E3F]">
+                                                    {item.salesman_status}
                                                 </span>
                                             </div>
                                         </div>
@@ -894,112 +842,354 @@ export default function Catalogue({
                     </section>
                 )}
 
-                {/* Product Inventory Grid */}
-                {!products.total ? (
-                    <p className="shop-panel">No available pieces match your selected range and colour right now.</p>
-                ) : (
-                    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                        {products.data.map((p) => {
-                            const isLiked = visit?.liked_codes.includes(p.code) ?? false;
-                            const inCart = visit?.cart_codes.includes(p.code) ?? false;
+                {/* SHOWROOM CATALOGUE (Opened Behind the Button!) */}
+                {catalogueEnabled && catalogueOpen && (
+                    <section id="catalogue-drawer" className="nm-card space-y-4 p-4 sm:p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 className="font-[var(--font-display)] text-lg font-bold text-[#141115]">
+                                    Showroom Catalogue ({products.total})
+                                </h2>
+                                <p className="text-xs text-[#6B6168]">
+                                    Tap any piece to inspect, shortlist, or try on
+                                </p>
+                            </div>
 
-                            return (
-                                <div
-                                    key={p.code}
-                                    className="overflow-hidden rounded-3xl border border-[#E7DED1] bg-white shadow-xs transition hover:shadow-md"
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    aria-pressed={filtersOpen}
+                                    onClick={() => setFiltersOpen((v) => !v)}
+                                    className="nm-btn min-h-[38px] px-3 py-1 text-xs"
                                 >
-                                    <a href={p.url} className="block bg-[#161013]">
-                                        <img
-                                            className="h-64 w-full object-contain"
-                                            src={p.photo_url}
-                                            loading="lazy"
-                                            alt={p.name}
-                                        />
-                                    </a>
-                                    <div className="space-y-2.5 p-4">
-                                        <div className="flex items-start justify-between gap-2">
+                                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                    Filters
+                                </button>
+                                {wizardEnabled && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setCatalogueOpen(false)}
+                                        className="nm-btn h-9 min-h-0 w-9 p-0"
+                                        aria-label="Close catalogue"
+                                    >
+                                        <X className="h-4 w-4" />
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Collapsible Clean Filters */}
+                        {filtersOpen && (
+                            <div className="nm-inset space-y-2.5 p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold uppercase tracking-wide text-[#8B1E3F]">
+                                        Budget, Colour &amp; Category
+                                    </span>
+                                    {(minPrice !== null ||
+                                        maxPrice !== null ||
+                                        selectedColour !== 'all' ||
+                                        selectedCategory !== 'all') && (
+                                        <button
+                                            type="button"
+                                            onClick={() => applyFilters(null, null, 'all', 'all')}
+                                            className="text-xs font-bold text-[#8B1E3F] hover:underline"
+                                        >
+                                            Reset All
+                                        </button>
+                                    )}
+                                </div>
+
+                                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                                    {BUDGET_RANGES.map((range) => {
+                                        const active = minPrice === range.min && maxPrice === range.max;
+                                        return (
+                                            <button
+                                                key={range.label}
+                                                type="button"
+                                                onClick={() =>
+                                                    applyFilters(range.min, range.max, selectedColour, selectedCategory)
+                                                }
+                                                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                                                    active
+                                                        ? 'bg-[#8B1E3F] text-white shadow-xs'
+                                                        : 'bg-white text-[#4F474C] hover:text-[#8B1E3F]'
+                                                }`}
+                                            >
+                                                {range.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {filterOptions.colours.length > 0 && (
+                                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => applyFilters(minPrice, maxPrice, 'all', selectedCategory)}
+                                            className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                                                selectedColour === 'all'
+                                                    ? 'bg-[#141115] text-white'
+                                                    : 'bg-white text-[#4F474C]'
+                                            }`}
+                                        >
+                                            All Colours
+                                        </button>
+                                        {filterOptions.colours.map((col) => {
+                                            const active = selectedColour.toLowerCase() === col.toLowerCase();
+                                            return (
+                                                <button
+                                                    key={col}
+                                                    type="button"
+                                                    onClick={() =>
+                                                        applyFilters(minPrice, maxPrice, col, selectedCategory)
+                                                    }
+                                                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                                                        active
+                                                            ? 'bg-[#141115] text-white'
+                                                            : 'bg-white text-[#4F474C]'
+                                                    }`}
+                                                >
+                                                    <span
+                                                        className="h-2.5 w-2.5 rounded-full border border-black/15"
+                                                        style={{ backgroundColor: colourDotHex(col) }}
+                                                    />
+                                                    {col}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+
+                                {filterOptions.categories.length > 1 && (
+                                    <div className="flex gap-1.5 overflow-x-auto">
+                                        <button
+                                            type="button"
+                                            onClick={() => applyFilters(minPrice, maxPrice, selectedColour, 'all')}
+                                            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                                                selectedCategory === 'all'
+                                                    ? 'bg-[#F5EBD6] text-[#6F5010]'
+                                                    : 'bg-white text-[#6B6168]'
+                                            }`}
+                                        >
+                                            All Types
+                                        </button>
+                                        {filterOptions.categories.map((cat) => (
+                                            <button
+                                                key={cat}
+                                                type="button"
+                                                onClick={() => applyFilters(minPrice, maxPrice, selectedColour, cat)}
+                                                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold capitalize ${
+                                                    selectedCategory === cat
+                                                        ? 'bg-[#F5EBD6] text-[#6F5010]'
+                                                        : 'bg-white text-[#6B6168]'
+                                                }`}
+                                            >
+                                                {cat.replace('_', ' ')}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Tactile Soft-UI + Material Product Grid */}
+                        {!products.total ? (
+                            <p className="nm-inset p-6 text-center text-xs text-[#6B6168]">
+                                No available pieces match your selected filters right now.
+                            </p>
+                        ) : (
+                            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+                                {products.data.map((p) => {
+                                    const isLiked = visit?.liked_codes.includes(p.code) ?? false;
+                                    const inCart = visit?.cart_codes.includes(p.code) ?? false;
+                                    const lowStock =
+                                        typeof p.stock_qty === 'number' &&
+                                        p.stock_qty > 0 &&
+                                        p.stock_qty <= (p.low_stock_threshold ?? 2);
+
+                                    return (
+                                        <div
+                                            key={p.code}
+                                            className="nm-card-sm flex flex-col justify-between overflow-hidden p-2.5 sm:p-3"
+                                        >
                                             <div>
-                                                <p className="font-mono text-[11px] font-bold text-[#8B1E3F]">
-                                                    {p.code}
-                                                </p>
-                                                <a href={p.url} className="font-bold text-[#141115] hover:text-[#8B1E3F]">
-                                                    {p.name}
+                                                <a
+                                                    href={p.url}
+                                                    className="relative block overflow-hidden rounded-2xl bg-[#161013]"
+                                                >
+                                                    <img
+                                                        className="h-44 w-full object-contain sm:h-56"
+                                                        src={p.photo_url}
+                                                        loading="lazy"
+                                                        alt={p.name}
+                                                    />
+                                                    {lowStock && (
+                                                        <span className="absolute top-2 left-2 rounded-full bg-amber-500/95 px-2 py-0.5 text-[10px] font-extrabold text-black">
+                                                            Only {p.stock_qty} left
+                                                        </span>
+                                                    )}
+                                                </a>
+
+                                                <div className="mt-2.5 space-y-1">
+                                                    <div className="flex items-start justify-between gap-1.5">
+                                                        <p className="font-mono text-[10px] font-bold text-[#8B1E3F]">
+                                                            {p.code}
+                                                        </p>
+                                                        <strong className="shrink-0 text-xs font-extrabold text-[#141115] sm:text-sm">
+                                                            {displayPrice(p.price_inr)}
+                                                        </strong>
+                                                    </div>
+                                                    <a
+                                                        href={p.url}
+                                                        className="line-clamp-2 block text-xs font-bold text-[#141115] hover:text-[#8B1E3F] sm:text-sm"
+                                                    >
+                                                        {p.name}
+                                                    </a>
+                                                </div>
+                                            </div>
+
+                                            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    disabled={togglingCode === `${p.code}:like`}
+                                                    onClick={() => void toggleProductAction(p.code, 'like')}
+                                                    aria-label={`Like ${p.name}`}
+                                                    className="nm-btn min-h-[36px] px-2.5 py-1 text-[11px]"
+                                                >
+                                                    <Heart
+                                                        className={`h-3.5 w-3.5 ${
+                                                            isLiked ? 'fill-[#8B1E3F] text-[#8B1E3F]' : ''
+                                                        }`}
+                                                    />
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    disabled={togglingCode === `${p.code}:cart`}
+                                                    onClick={() => void toggleProductAction(p.code, 'cart')}
+                                                    className={`min-h-[36px] flex-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                                                        inCart
+                                                            ? 'bg-[#141115] text-white'
+                                                            : 'nm-btn-primary min-h-[36px] py-1'
+                                                    }`}
+                                                >
+                                                    {inCart ? 'In Tray' : '+ Tray'}
+                                                </button>
+
+                                                <a
+                                                    href={p.url}
+                                                    className="nm-btn min-h-[36px] px-2.5 py-1 text-[11px]"
+                                                    title="Open Try-On Page"
+                                                >
+                                                    <Sparkles className="h-3.5 w-3.5 text-[#8B1E3F]" />
                                                 </a>
                                             </div>
-                                            <strong className="shrink-0 text-sm font-bold text-[#141115]">
-                                                {displayPrice(p.price_inr)}
-                                            </strong>
                                         </div>
+                                    );
+                                })}
+                            </div>
+                        )}
 
-                                        {p.colour && (
-                                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF7F2] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F474C]">
-                                                <span
-                                                    className="h-2 w-2 rounded-full"
-                                                    style={{ backgroundColor: colourDotHex(p.colour) }}
-                                                />
-                                                {p.colour}
-                                            </span>
-                                        )}
-
-                                        <div className="flex items-center gap-2 pt-1">
-                                            <button
-                                                type="button"
-                                                disabled={togglingCode === `${p.code}:like`}
-                                                onClick={() => void toggleProductAction(p.code, 'like')}
-                                                aria-label={`Like ${p.name}`}
-                                                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                                                    isLiked
-                                                        ? 'border-[#8B1E3F] bg-[#FDF7F8] text-[#8B1E3F]'
-                                                        : 'border-[#DFD4C5] bg-white text-[#4F474C] hover:border-[#8B1E3F]'
-                                                }`}
-                                            >
-                                                <Heart className={`h-3.5 w-3.5 ${isLiked ? 'fill-[#8B1E3F]' : ''}`} />
-                                                {isLiked ? 'Liked' : 'Like'}
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                disabled={togglingCode === `${p.code}:cart`}
-                                                onClick={() => void toggleProductAction(p.code, 'cart')}
-                                                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                                                    inCart
-                                                        ? 'bg-[#141115] text-white'
-                                                        : 'bg-[#8B1E3F] text-white hover:bg-[#6B132E]'
-                                                }`}
-                                            >
-                                                <ShoppingBag className="h-3.5 w-3.5" />
-                                                {inCart ? 'In Cart' : 'Add to Cart'}
-                                            </button>
-
-                                            <a
-                                                href={p.url}
-                                                className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] px-3 py-1.5 text-xs font-semibold text-[#141115] hover:border-[#8B1E3F]"
-                                            >
-                                                <Sparkles className="h-3.5 w-3.5 text-[#8B1E3F]" />
-                                                Try On
-                                            </a>
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
+                        <Pages page={products} />
+                    </section>
                 )}
-
-                <Pages page={products} />
             </div>
+
+            {/* Mobile-First Tactile Bottom Navigation Bar */}
+            <nav aria-label="Quick showroom actions" className="nm-bottom-bar mx-auto max-w-lg px-2 py-1.5">
+                <div className="flex items-center justify-around gap-1">
+                    {wizardEnabled && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                document.getElementById('tryon-studio')?.scrollIntoView({ behavior: 'smooth' });
+                            }}
+                            className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold text-[#141115] active:bg-black/5"
+                        >
+                            <Sparkles className="h-4 w-4 text-[#8B1E3F]" />
+                            <span>Try-On</span>
+                        </button>
+                    )}
+
+                    {catalogueEnabled && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setCatalogueOpen((prev) => {
+                                    const next = !prev;
+                                    if (next) {
+                                        window.setTimeout(() => {
+                                            document
+                                                .getElementById('catalogue-drawer')
+                                                ?.scrollIntoView({ behavior: 'smooth' });
+                                        }, 80);
+                                    }
+                                    return next;
+                                });
+                            }}
+                            className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold ${
+                                catalogueOpen ? 'bg-[#8B1E3F] text-white' : 'text-[#141115]'
+                            }`}
+                        >
+                            <Grid2x2 className="h-4 w-4" />
+                            <span>Catalogue</span>
+                        </button>
+                    )}
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (!visit) {
+                                requireOtpFocus('Verify your mobile number via OTP to manage your tray & pay via UPI.');
+                                return;
+                            }
+                            setCartOpen((v) => !v);
+                        }}
+                        className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold ${
+                            cartOpen ? 'bg-[#8B1E3F] text-white' : 'text-[#141115]'
+                        }`}
+                    >
+                        <ShoppingBag className="h-4 w-4" />
+                        <span>Tray {visit ? `(${visit.cart_codes.length})` : ''}</span>
+                    </button>
+
+                    {anyChatEnabled && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (!visit) {
+                                    requireOtpFocus('Verify your mobile number via OTP to chat with staff & family.');
+                                    return;
+                                }
+                                setChatOpen((v) => !v);
+                            }}
+                            className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold ${
+                                chatOpen ? 'bg-[#8B1E3F] text-white' : 'text-[#141115]'
+                            }`}
+                        >
+                            <MessageCircle className="h-4 w-4" />
+                            <span>Chats</span>
+                            {visit && visit.unread_from_salesman > 0 && (
+                                <span className="absolute top-1 right-3 rounded-full bg-[#F7DF8D] px-1.5 text-[9px] font-extrabold text-[#141115]">
+                                    {visit.unread_from_salesman}
+                                </span>
+                            )}
+                        </button>
+                    )}
+                </div>
+            </nav>
 
             {visit && counterPassOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-                    <div className="w-full max-w-sm rounded-3xl border border-[#E7DED1] bg-white p-6 text-center shadow-2xl">
+                    <div className="nm-card w-full max-w-sm p-6 text-center">
                         <div className="mb-3 flex items-center justify-between">
-                            <span className="text-xs font-bold uppercase tracking-wider text-[#8B1E3F]">
+                            <span className="text-xs font-extrabold uppercase tracking-wider text-[#8B1E3F]">
                                 Counter &amp; Billing Pass
                             </span>
                             <button
                                 type="button"
                                 onClick={() => setCounterPassOpen(false)}
-                                className="rounded-full p-1 text-[#6B6168] hover:bg-[#FAF7F2]"
+                                className="nm-btn h-8 min-h-0 w-8 p-0"
                             >
                                 <X className="h-4 w-4" />
                             </button>
@@ -1008,8 +1198,8 @@ export default function Catalogue({
                         <p className="mt-1 text-xs text-[#6B6168]">
                             Show at trial room or billing counter · {visit.cart_codes.length} item(s) in tray
                         </p>
-                        <div className="my-4 inline-flex rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-4">
-                            <QRCodeSVG value={visit.customer_code} size={156} fgColor="#141115" bgColor="#FAF7F2" />
+                        <div className="nm-inset my-4 inline-flex p-4">
+                            <QRCodeSVG value={visit.customer_code} size={156} fgColor="#141115" bgColor="#EBE5DA" />
                         </div>
                         {visit.cart_codes.length > 0 && (
                             <p className="font-mono text-[11px] font-semibold text-[#4F474C]">
@@ -1029,7 +1219,22 @@ export default function Catalogue({
                 }}
             />
 
-            {visit && (
+            {visit && upiEnabled && (
+                <UpiPaymentModal
+                    open={cartUpiOpen}
+                    onClose={() => setCartUpiOpen(false)}
+                    shop={shop}
+                    items={visit.cart_items.slice(0, 5).map((c) => ({
+                        code: c.code,
+                        name: c.name,
+                        price_inr: c.price_inr,
+                    }))}
+                    busy={cartPayBusy}
+                    onSubmitUpiPayment={(payload) => submitCartUpiOrder(payload)}
+                />
+            )}
+
+            {visit && anyChatEnabled && (
                 <ShowroomChatDock
                     shop={shop}
                     visit={visit as ShowroomVisitChatContext}

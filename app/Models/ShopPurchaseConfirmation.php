@@ -15,6 +15,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'quantity',
     'unit_price_inr',
     'decision',
+    'payment_method',
+    'payment_status',
+    'upi_txn_ref',
     'notes',
 ])]
 class ShopPurchaseConfirmation extends Model

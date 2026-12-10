@@ -850,4 +850,94 @@ class ShowroomTest extends TestCase
         $this->assertSame(['Ananya', 'Mummy'], $refreshedSummary['comparison_polls'][0]['options'][0]['voters']);
         $this->assertSame(100, $refreshedSummary['comparison_polls'][0]['options'][0]['percentage']);
     }
+
+    public function test_admin_feature_controls_stock_management_and_upi_qr_payment_verification(): void
+    {
+        // 1. Admin creates a stock item and adjusts stock quantity & price/rack
+        $createRes = $this->actingAs($this->owner)->postJson('/shops/kashi/admin/stock', [
+            'code' => 'BAN-905',
+            'name' => 'Royal Katan Banarasi Saree',
+            'category' => 'saree',
+            'audience' => 'female',
+            'colour' => 'Crimson Gold',
+            'rack' => 'Rack A-2',
+            'price_inr' => 22500,
+            'stock_qty' => 1,
+        ])->assertCreated();
+
+        $this->assertSame('BAN-905', $createRes->json('item.code'));
+        $this->assertSame('low_stock', $createRes->json('item.stock_state'));
+
+        $this->actingAs($this->owner)->patchJson('/shops/kashi/admin/stock/BAN-905', [
+            'adjust_delta' => 4,
+            'price_inr' => 23000,
+            'rack' => 'Rack B-1',
+        ])->assertOk()
+            ->assertJsonPath('item.stock_qty', 5)
+            ->assertJsonPath('item.price_inr', 23000)
+            ->assertJsonPath('item.rack', 'Rack B-1')
+            ->assertJsonPath('item.stock_state', 'in_stock');
+
+        // 2. Admin configures UPI ID & toggles feature flags
+        $this->actingAs($this->owner)->patchJson('/shops/kashi/admin/controls', [
+            'upi_id' => 'kashizari@okaxis',
+            'upi_payee_name' => 'Kashi Zari Emporium',
+            'feature_flags' => [
+                'pairing_advisor' => false,
+                'upi_online_payment' => true,
+                'catalogue_drawer' => true,
+            ],
+        ])->assertOk()
+            ->assertJsonPath('upi_id', 'kashizari@okaxis')
+            ->assertJsonPath('feature_flags.pairing_advisor', false)
+            ->assertJsonPath('feature_flags.upi_online_payment', true);
+
+        // Disabled feature flag blocks pairing endpoint cleanly
+        $this->postJson('/s/kashi/pairing-suggestions', [
+            'audience' => 'female',
+            'garment_type' => 'saree_banarasi',
+            'product_code' => 'BAN-905',
+        ])->assertStatus(422);
+
+        // Storefront exposes UPI ID & feature flags
+        $this->get('/s/kashi')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('shop.upi_id', 'kashizari@okaxis')
+                ->where('shop.feature_flags.pairing_advisor', false)
+                ->where('shop.feature_flags.upi_online_payment', true));
+
+        // 3. Customer pays online via UPI QR with UTR reference -> decrements stock & records upi_submitted order
+        $this->postJson('/s/kashi/confirm-purchase', [
+            'product_codes' => ['BAN-905'],
+            'audience' => 'female',
+            'garment_type' => 'saree_banarasi',
+            'decision' => 'confirmed',
+            'payment_method' => 'upi_qr',
+            'upi_txn_ref' => '434512987654',
+            'notes' => 'Paid via Google Pay',
+        ])->assertCreated()
+            ->assertJsonPath('payment_method', 'upi_qr')
+            ->assertJsonPath('payment_status', 'upi_submitted')
+            ->assertJsonPath('upi_txn_ref', '434512987654')
+            ->assertJsonPath('total_inr', 23000);
+
+        $this->assertSame(4, $this->shop->products()->where('code', 'BAN-905')->value('stock_qty'));
+
+        // 4. Owner verifies incoming UPI payment on Owner Dashboard
+        $orderId = (int) $this->shop->purchaseConfirmations()->latest('id')->value('id');
+        $this->actingAs($this->owner)->patchJson("/shops/kashi/admin/payments/{$orderId}", [
+            'payment_status' => 'verified',
+        ])->assertOk()
+            ->assertJsonPath('order.payment_status', 'verified')
+            ->assertJsonPath('order.upi_txn_ref', '434512987654');
+
+        $this->actingAs($this->owner)
+            ->get('/shops/kashi/owner')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('shop.upi_id', 'kashizari@okaxis')
+                ->where('upiOrders.0.payment_status', 'verified')
+                ->where('stockItems.0.code', 'BAN-905'));
+    }
 }

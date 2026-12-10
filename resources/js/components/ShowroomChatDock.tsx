@@ -32,7 +32,7 @@ import {
 } from '@/components/GraphicalVoteBoard';
 import VoiceRecorder from '@/components/VoiceRecorder';
 import { initEcho } from '@/lib/echo';
-import { shopRequest, type ShopBrand } from '@/lib/showroom';
+import { isShopFeatureEnabled, shopRequest, type ShopBrand } from '@/lib/showroom';
 import type { SharedPageProps } from '@/types/curate';
 
 export interface FloorMessageItem {
@@ -183,7 +183,15 @@ export default function ShowroomChatDock({
     onFloorSync,
 }: ShowroomChatDockProps) {
     const { props: shared } = usePage<SharedPageProps>();
-    const [activeTab, setActiveTab] = useState<'owner' | 'circle'>(preferredTab);
+    const canFloorChat = isShopFeatureEnabled(shop, 'floor_salesman_chat');
+    const canCircleChat = isShopFeatureEnabled(shop, 'family_circle_chat');
+    const [activeTab, setActiveTab] = useState<'owner' | 'circle'>(
+        preferredTab === 'owner' && !canFloorChat
+            ? 'circle'
+            : preferredTab === 'circle' && !canCircleChat
+              ? 'owner'
+              : preferredTab,
+    );
     const [dualView, setDualView] = useState(false);
     const [expandedView, setExpandedView] = useState(false);
 
@@ -1360,43 +1368,59 @@ export default function ShowroomChatDock({
         </div>
     );
 
+    const effectiveTab: 'owner' | 'circle' =
+        activeTab === 'owner' && !canFloorChat
+            ? 'circle'
+            : activeTab === 'circle' && !canCircleChat
+              ? 'owner'
+              : activeTab;
+    const allowDual = canFloorChat && canCircleChat;
+
     return (
         <div
-            className={`fixed right-4 bottom-4 z-50 flex max-h-[calc(100vh-1.5rem)] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-3xl border border-[#E7DED1] bg-white shadow-2xl transition-all ${
-                expandedView ? 'h-[78vh]' : 'h-[560px]'
+            className={`fixed right-2 bottom-2 left-2 z-50 flex max-h-[calc(100vh-1rem)] flex-col overflow-hidden rounded-3xl border border-white/85 bg-[#F7F3EC] shadow-2xl transition-all sm:right-4 sm:bottom-4 sm:left-auto ${
+                expandedView ? 'h-[82vh]' : 'h-[76vh] sm:h-[560px]'
             } ${
-                dualView
+                allowDual && dualView
                     ? expandedView
-                        ? 'w-[960px]'
-                        : 'w-[760px]'
+                        ? 'sm:w-[960px]'
+                        : 'sm:w-[760px]'
                     : expandedView
-                      ? 'w-[540px]'
-                      : 'w-[400px]'
+                      ? 'sm:w-[540px]'
+                      : 'sm:w-[400px]'
             }`}
         >
             {/* Unified Dual Chat Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[#E7DED1] bg-[#141115] px-4 py-2.5 text-white">
                 <div className="flex items-center gap-1.5">
-                    {!dualView ? (
+                    {!(allowDual && dualView) ? (
                         <div className="inline-flex rounded-full bg-white/10 p-0.5 text-[11px] font-semibold">
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('owner')}
-                                className={`rounded-full px-3 py-1 transition ${
-                                    activeTab === 'owner' ? 'bg-[#8B1E3F] text-white' : 'text-white/75 hover:text-white'
-                                }`}
-                            >
-                                1. Owner / Staff
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('circle')}
-                                className={`rounded-full px-3 py-1 transition ${
-                                    activeTab === 'circle' ? 'bg-[#C89B2B] text-black' : 'text-white/75 hover:text-white'
-                                }`}
-                            >
-                                2. Family &amp; Side Chat
-                            </button>
+                            {canFloorChat && (
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('owner')}
+                                    className={`rounded-full px-3 py-1 transition ${
+                                        effectiveTab === 'owner'
+                                            ? 'bg-[#8B1E3F] text-white'
+                                            : 'text-white/75 hover:text-white'
+                                    }`}
+                                >
+                                    1. Owner / Staff
+                                </button>
+                            )}
+                            {canCircleChat && (
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('circle')}
+                                    className={`rounded-full px-3 py-1 transition ${
+                                        effectiveTab === 'circle'
+                                            ? 'bg-[#C89B2B] text-black'
+                                            : 'text-white/75 hover:text-white'
+                                    }`}
+                                >
+                                    2. Family &amp; Side Chat
+                                </button>
+                            )}
                         </div>
                     ) : (
                         <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F7DF8D]">
@@ -1418,17 +1442,19 @@ export default function ShowroomChatDock({
                         {expandedView ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                         <span className="hidden sm:inline">{expandedView ? 'Compact' : 'Expand'}</span>
                     </button>
-                    <button
-                        type="button"
-                        onClick={() => setDualView((v) => !v)}
-                        className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex ${
-                            dualView ? 'bg-[#F7DF8D] text-[#141115]' : 'bg-white/10 text-white hover:bg-white/20'
-                        }`}
-                        title="Show both chats simultaneously side-by-side"
-                    >
-                        <Columns2 className="h-3.5 w-3.5" />
-                        {dualView ? 'Single Tab' : 'Both Side-by-Side'}
-                    </button>
+                    {allowDual && (
+                        <button
+                            type="button"
+                            onClick={() => setDualView((v) => !v)}
+                            className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex ${
+                                dualView ? 'bg-[#F7DF8D] text-[#141115]' : 'bg-white/10 text-white hover:bg-white/20'
+                            }`}
+                            title="Show both chats simultaneously side-by-side"
+                        >
+                            <Columns2 className="h-3.5 w-3.5" />
+                            {dualView ? 'Single Tab' : 'Both Side-by-Side'}
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={onClose}
@@ -1441,12 +1467,12 @@ export default function ShowroomChatDock({
             </div>
 
             {/* Chat Body: Simultaneous Split or Switchable Tabs */}
-            {dualView ? (
+            {allowDual && dualView ? (
                 <div className="grid min-h-0 flex-1 divide-x divide-[#E7DED1] sm:grid-cols-2">
                     {renderOwnerPane()}
                     {renderCirclePane()}
                 </div>
-            ) : activeTab === 'owner' ? (
+            ) : effectiveTab === 'owner' ? (
                 renderOwnerPane()
             ) : (
                 renderCirclePane()

@@ -8,12 +8,17 @@ use App\Models\Shop;
 use App\Models\ShopCustomerItem;
 use App\Models\ShopCustomerVisit;
 use App\Models\ShopEnquiry;
+use App\Models\ShopPurchaseConfirmation;
 use App\Models\User;
 use App\Services\AI\OwnerInventoryInsightService;
+use App\Services\Privacy\MediaStorageService;
+use App\Support\ShowroomGarmentCatalog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -209,8 +214,30 @@ class ShopController extends Controller
             'cart_value_inr' => (int) $visit->items->where('in_cart', true)->sum(fn (ShopCustomerItem $i) => $i->product->price_inr),
         ])->values()->all();
 
+        $stockItems = $shop->products()
+            ->withCount([
+                'previews as tryons_count' => fn ($q) => $q->where('status', GenerationStatus::Completed->value),
+            ])
+            ->orderBy('stock_qty')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (Product $p): array => $this->serializeStockRow($shop, $p))
+            ->values()
+            ->all();
+
+        $upiOrders = $shop->purchaseConfirmations()
+            ->with(['product:id,code,name', 'visit:id,customer_code,name,phone'])
+            ->orderByDesc('id')
+            ->take(40)
+            ->get()
+            ->map(fn (ShopPurchaseConfirmation $c): array => $this->serializePaymentRow($c))
+            ->values()
+            ->all();
+
         return Inertia::render('Shops/OwnerDashboard', [
-            'shop' => $shop->only('name', 'slug', 'whatsapp_number', 'brand_colour', 'monthly_limit', 'credit_balance'),
+            'shop' => $shop->only('name', 'slug', 'whatsapp_number', 'upi_id', 'upi_payee_name', 'brand_colour', 'monthly_limit', 'credit_balance') + [
+                'feature_flags' => $shop->resolvedFeatureFlags(),
+            ],
             'storefrontUrl' => $storefrontUrl,
             'kpis' => [
                 'verified_visits' => $visits->count(),
@@ -224,6 +251,8 @@ class ShopController extends Controller
                 'sales_revenue_inr' => $salesRevenue,
                 'monthly_usage' => $shop->monthlyUsage(),
                 'products_count' => $shop->products()->count(),
+                'low_stock_count' => $shop->products()->whereColumn('stock_qty', '<=', 'low_stock_threshold')->count(),
+                'pending_upi_count' => $shop->purchaseConfirmations()->where('payment_method', 'upi_qr')->where('payment_status', 'upi_submitted')->count(),
             ],
             'dailyTrend' => $days,
             'colourDemand' => $colourDemand,
@@ -237,6 +266,8 @@ class ShopController extends Controller
                 ['stage' => 'Confirmed Sales', 'count' => $shop->enquiries()->whereNotNull('sold_at')->count()],
             ],
             'customers' => $customers,
+            'stockItems' => $stockItems,
+            'upiOrders' => $upiOrders,
             'inventoryInsights' => app(OwnerInventoryInsightService::class)->analyze($shop),
         ]);
     }
@@ -246,6 +277,236 @@ class ShopController extends Controller
         $this->authorize('manage', $shop);
 
         return response()->json($insights->analyze($shop));
+    }
+
+    public function updateAdminControls(Request $request, Shop $shop): JsonResponse
+    {
+        $this->authorize('manage', $shop);
+
+        $flagRules = [];
+        foreach (array_keys(Shop::DEFAULT_FEATURE_FLAGS) as $flagKey) {
+            $flagRules["feature_flags.{$flagKey}"] = ['sometimes', 'boolean'];
+        }
+
+        $data = $request->validate([
+            'upi_id' => ['nullable', 'string', 'max:120', 'regex:/^[A-Za-z0-9.\-_]{2,64}@[A-Za-z0-9.\-_]{2,48}$/'],
+            'upi_payee_name' => ['nullable', 'string', 'max:120'],
+            'feature_flags' => ['sometimes', 'array'],
+            ...$flagRules,
+        ], [
+            'upi_id.regex' => 'Enter a valid UPI ID / VPA (for example: kashizari@upi or merchant@okaxis).',
+        ]);
+
+        $nextFlags = $shop->resolvedFeatureFlags();
+        if (isset($data['feature_flags']) && is_array($data['feature_flags'])) {
+            foreach (Shop::DEFAULT_FEATURE_FLAGS as $flagKey => $_default) {
+                if (array_key_exists($flagKey, $data['feature_flags'])) {
+                    $nextFlags[$flagKey] = (bool) $data['feature_flags'][$flagKey];
+                }
+            }
+        }
+
+        $updates = ['feature_flags_json' => $nextFlags];
+        if (array_key_exists('upi_id', $data)) {
+            $updates['upi_id'] = trim((string) ($data['upi_id'] ?? '')) ?: null;
+        }
+        if (array_key_exists('upi_payee_name', $data)) {
+            $updates['upi_payee_name'] = trim((string) ($data['upi_payee_name'] ?? '')) ?: null;
+        }
+
+        $shop->update($updates);
+        $fresh = $shop->fresh();
+
+        return response()->json([
+            'saved' => true,
+            'upi_id' => $fresh->upi_id,
+            'upi_payee_name' => $fresh->upi_payee_name ?: $fresh->name,
+            'feature_flags' => $fresh->resolvedFeatureFlags(),
+        ]);
+    }
+
+    public function updateStockItem(Request $request, Shop $shop, Product $product): JsonResponse
+    {
+        $this->authorize('manage', $shop);
+
+        $data = $request->validate([
+            'stock_qty' => ['sometimes', 'integer', 'min:0', 'max:99999'],
+            'adjust_delta' => ['sometimes', 'integer', 'min:-999', 'max:999'],
+            'low_stock_threshold' => ['sometimes', 'integer', 'min:0', 'max:500'],
+            'price_inr' => ['sometimes', 'integer', 'min:0', 'max:10000000'],
+            'rack' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'colour' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'audience' => ['sometimes', 'nullable', Rule::in(ShowroomGarmentCatalog::AUDIENCES)],
+            'available' => ['sometimes', 'boolean'],
+            'name' => ['sometimes', 'string', 'max:160'],
+        ]);
+
+        $nextStock = (int) ($product->stock_qty ?? 0);
+        if (array_key_exists('stock_qty', $data)) {
+            $nextStock = max(0, (int) $data['stock_qty']);
+        } elseif (array_key_exists('adjust_delta', $data)) {
+            $nextStock = max(0, $nextStock + (int) $data['adjust_delta']);
+        }
+
+        $nextAvailable = array_key_exists('available', $data)
+            ? (bool) $data['available']
+            : ($nextStock > 0);
+
+        if ($nextStock === 0 && ! array_key_exists('available', $data)) {
+            $nextAvailable = false;
+        }
+
+        $product->update([
+            'name' => $data['name'] ?? $product->name,
+            'stock_qty' => $nextStock,
+            'low_stock_threshold' => $data['low_stock_threshold'] ?? ($product->low_stock_threshold ?? 2),
+            'price_inr' => $data['price_inr'] ?? $product->price_inr,
+            'rack' => array_key_exists('rack', $data) ? ($data['rack'] ?: null) : $product->rack,
+            'colour' => array_key_exists('colour', $data) ? ($data['colour'] ?: null) : $product->colour,
+            'audience' => array_key_exists('audience', $data) ? ($data['audience'] ?: null) : $product->audience,
+            'available' => $nextAvailable,
+        ]);
+
+        $refreshed = $product->fresh()->loadCount([
+            'previews as tryons_count' => fn ($q) => $q->where('status', GenerationStatus::Completed->value),
+        ]);
+
+        return response()->json([
+            'saved' => true,
+            'item' => $this->serializeStockRow($shop, $refreshed),
+        ]);
+    }
+
+    public function quickCreateStockItem(
+        Request $request,
+        Shop $shop,
+        MediaStorageService $media,
+    ): JsonResponse {
+        $this->authorize('manage', $shop);
+
+        $data = $request->validate([
+            'code' => ['required', 'string', 'max:64'],
+            'name' => ['required', 'string', 'max:160'],
+            'category' => ['required', Rule::in(Product::CATEGORIES)],
+            'audience' => ['nullable', Rule::in(ShowroomGarmentCatalog::AUDIENCES)],
+            'colour' => ['nullable', 'string', 'max:80'],
+            'rack' => ['nullable', 'string', 'max:80'],
+            'price_inr' => ['required', 'integer', 'min:0', 'max:10000000'],
+            'stock_qty' => ['required', 'integer', 'min:0', 'max:99999'],
+            'low_stock_threshold' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
+        ]);
+
+        $normalizedCode = Str::upper(trim((string) preg_replace('/[^A-Za-z0-9_-]+/', '-', $data['code']), '-'));
+        if ($normalizedCode === '' || $shop->products()->whereRaw('upper(code) = ?', [$normalizedCode])->exists()) {
+            throw ValidationException::withMessages(['code' => "Product code \"{$normalizedCode}\" already exists in {$shop->name}."]);
+        }
+
+        $photoPath = $request->hasFile('photo')
+            ? $media->storePrivateImage($request->file('photo'), 'catalogues/'.$shop->id)
+            : null;
+
+        $product = $shop->products()->create([
+            'code' => $normalizedCode,
+            'name' => trim($data['name']),
+            'category' => $data['category'],
+            'audience' => $data['audience'] ?? 'female',
+            'colour' => $data['colour'] ?? null,
+            'rack' => $data['rack'] ?? null,
+            'price_inr' => (int) $data['price_inr'],
+            'stock_qty' => (int) $data['stock_qty'],
+            'low_stock_threshold' => (int) ($data['low_stock_threshold'] ?? 2),
+            'photo_path' => $photoPath,
+            'photo_source' => $photoPath ? 'owner' : 'none',
+            'available' => ((int) $data['stock_qty']) > 0,
+        ]);
+
+        $product->loadCount([
+            'previews as tryons_count' => fn ($q) => $q->where('status', GenerationStatus::Completed->value),
+        ]);
+
+        return response()->json([
+            'created' => true,
+            'item' => $this->serializeStockRow($shop, $product),
+        ], 201);
+    }
+
+    public function verifyUpiPayment(
+        Request $request,
+        Shop $shop,
+        ShopPurchaseConfirmation $confirmation,
+    ): JsonResponse {
+        $this->authorize('manage', $shop);
+        abort_unless($confirmation->shop_id === $shop->id, 404);
+
+        $data = $request->validate([
+            'payment_status' => ['required', 'in:verified,upi_submitted,pending'],
+            'upi_txn_ref' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        $confirmation->update([
+            'payment_status' => $data['payment_status'],
+            'upi_txn_ref' => array_key_exists('upi_txn_ref', $data)
+                ? (trim((string) $data['upi_txn_ref']) ?: $confirmation->upi_txn_ref)
+                : $confirmation->upi_txn_ref,
+        ]);
+
+        return response()->json([
+            'saved' => true,
+            'order' => $this->serializePaymentRow($confirmation->fresh(['product:id,code,name', 'visit:id,customer_code,name,phone'])),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeStockRow(Shop $shop, Product $p): array
+    {
+        $qty = (int) ($p->stock_qty ?? 0);
+        $threshold = (int) ($p->low_stock_threshold ?? 2);
+
+        return [
+            'code' => $p->code,
+            'barcode' => $p->barcode,
+            'name' => $p->name,
+            'category' => $p->category,
+            'audience' => $p->audience,
+            'garment_type' => $p->garment_type,
+            'colour' => $p->colour,
+            'rack' => $p->rack,
+            'price_inr' => (int) $p->price_inr,
+            'stock_qty' => $qty,
+            'low_stock_threshold' => $threshold,
+            'stock_state' => $qty <= 0 ? 'out_of_stock' : ($qty <= $threshold ? 'low_stock' : 'in_stock'),
+            'available' => (bool) $p->available,
+            'has_photo' => $p->effectivePhotoPath() !== null,
+            'photo_url' => route('storefront.photo', [$shop, $p]),
+            'tryons_count' => (int) ($p->tryons_count ?? 0),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializePaymentRow(ShopPurchaseConfirmation $c): array
+    {
+        return [
+            'id' => $c->id,
+            'code' => $c->product?->code ?? '—',
+            'product_name' => $c->product?->name ?? 'Garment',
+            'customer_code' => $c->visit?->customer_code ?? 'WALK-IN',
+            'customer_name' => $c->visit?->name ?? 'Walk-in Guest',
+            'customer_phone' => $c->visit?->phone,
+            'audience' => $c->audience,
+            'quantity' => (int) $c->quantity,
+            'unit_price_inr' => (int) $c->unit_price_inr,
+            'decision' => $c->decision,
+            'payment_method' => $c->payment_method ?: 'pay_at_counter',
+            'payment_status' => $c->payment_status ?: 'pending',
+            'upi_txn_ref' => $c->upi_txn_ref,
+            'notes' => $c->notes,
+            'created_at' => $c->created_at?->toIso8601String(),
+        ];
     }
 
     public function update(Request $request, Shop $shop): RedirectResponse

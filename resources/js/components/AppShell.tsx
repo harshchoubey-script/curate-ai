@@ -39,8 +39,8 @@ export default function AppShell({ active, children }: AppShellProps) {
             : '/s/kashi-zari';
 
     return (
-        <div className="min-h-screen bg-[#FAF7F2] text-[#141115] pb-20 md:pb-8">
-            <header className="sticky top-0 z-40 border-b border-[#E7DED1] bg-[#FAF7F2]/90 backdrop-blur-md">
+        <div className="min-h-screen bg-[#F1ECE3] text-[#141115] pb-20 md:pb-8">
+            <header className="sticky top-0 z-40 border-b border-white/80 bg-[#F5F0E8]/92 shadow-2xs backdrop-blur-md">
                 <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
                     <Link href={brandHome} className="flex items-center gap-2.5">
                         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#8B1E3F] to-[#5B1028] text-[#F7DF8D] shadow-sm">

@@ -7,6 +7,7 @@ import {
     Heart,
     Lock,
     MessageCircle,
+    QrCode,
     Share2,
     ShoppingBag,
     Sparkles,
@@ -23,8 +24,10 @@ import ShowroomChatDock, {
     type ShowroomVisitChatContext,
 } from '@/components/ShowroomChatDock';
 import TryOnComparisonPanel, { ZoomableImageFrame } from '@/components/TryOnComparisonPanel';
+import UpiPaymentModal from '@/components/UpiPaymentModal';
 import {
     displayPrice,
+    isShopFeatureEnabled,
     requestKey,
     shopRequest,
     type Preview,
@@ -196,6 +199,13 @@ export default function Product({
     } | null>(null);
     const [purchaseBusy, setPurchaseBusy] = useState(false);
     const [purchaseMsg, setPurchaseMsg] = useState('');
+    const [upiOpen, setUpiOpen] = useState(false);
+
+    const canPairing = isShopFeatureEnabled(shop, 'pairing_advisor');
+    const canFamilyChat = isShopFeatureEnabled(shop, 'family_circle_chat');
+    const canFloorChat = isShopFeatureEnabled(shop, 'floor_salesman_chat');
+    const canAnyChat = canFamilyChat || canFloorChat;
+    const canUpiPay = isShopFeatureEnabled(shop, 'upi_online_payment');
     const [missingPhotoBusy, setMissingPhotoBusy] = useState(false);
     const [missingPhotoMsg, setMissingPhotoMsg] = useState('');
     const [missingPhotoError, setMissingPhotoError] = useState('');
@@ -629,7 +639,10 @@ export default function Product({
         }
     };
 
-    const confirmProductPurchase = async (decision: 'confirmed' | 'hold_review') => {
+    const confirmProductPurchase = async (
+        decision: 'confirmed' | 'hold_review',
+        paymentOpts?: { paymentMethod?: 'upi_qr' | 'pay_at_counter'; upiTxnRef?: string; notes?: string },
+    ) => {
         setPurchaseBusy(true);
         setError('');
         try {
@@ -640,13 +653,17 @@ export default function Product({
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         product_codes: [product.code],
-                        audience: 'female',
-                        garment_type: product.category,
+                        audience: product.audience || 'female',
+                        garment_type: product.garment_type || product.category,
                         decision,
+                        payment_method: paymentOpts?.paymentMethod ?? 'pay_at_counter',
+                        upi_txn_ref: paymentOpts?.upiTxnRef || null,
+                        notes: paymentOpts?.notes || null,
                     }),
                 },
             );
             setPurchaseMsg(res.message);
+            setUpiOpen(false);
             if (res.customer_visit && typeof res.customer_visit === 'object') {
                 setVisitState(res.customer_visit as VisitContextWithSelfie);
             }
@@ -852,28 +869,42 @@ export default function Product({
                                 </a>
                             )}
 
-                            <button
-                                type="button"
-                                className="shop-secondary"
-                                disabled={pairingBusy}
-                                onClick={() => void askProductPairings()}
-                            >
-                                <Wand2 size={15} /> {pairingBusy ? 'Styling…' : 'What Will Suit With It?'}
-                            </button>
+                            {product.available && canUpiPay && (
+                                <button
+                                    type="button"
+                                    className="nm-btn-primary text-xs"
+                                    onClick={() => setUpiOpen(true)}
+                                >
+                                    <QrCode size={15} /> Pay Online via UPI QR
+                                </button>
+                            )}
 
-                            <button
-                                type="button"
-                                className="shop-secondary"
-                                onClick={() => {
-                                    if (visitState) {
-                                        setChatOpen((v) => !v);
-                                    } else {
-                                        openChatPanel('circle', 'group');
-                                    }
-                                }}
-                            >
-                                <MessageCircle size={15} /> Chats (Owner + Family)
-                            </button>
+                            {canPairing && (
+                                <button
+                                    type="button"
+                                    className="nm-btn text-xs"
+                                    disabled={pairingBusy}
+                                    onClick={() => void askProductPairings()}
+                                >
+                                    <Wand2 size={15} /> {pairingBusy ? 'Styling…' : 'What Suits With It?'}
+                                </button>
+                            )}
+
+                            {canAnyChat && (
+                                <button
+                                    type="button"
+                                    className="nm-btn text-xs"
+                                    onClick={() => {
+                                        if (visitState) {
+                                            setChatOpen((v) => !v);
+                                        } else {
+                                            openChatPanel(canFamilyChat ? 'circle' : 'owner', 'group');
+                                        }
+                                    }}
+                                >
+                                    <MessageCircle size={15} /> Chats
+                                </button>
+                            )}
                         </div>
 
                         {pairingData && (
@@ -1060,27 +1091,37 @@ export default function Product({
                                     )}
                                 </div>
 
-                                <div className="space-y-2 rounded-2xl border-2 border-emerald-700/25 bg-white p-3 text-xs">
+                                <div className="nm-card-sm space-y-2 p-3 text-xs">
                                     <p className="font-bold text-[#141115]">
-                                        Ready to purchase {product.name} ({product.code})?
+                                        Purchase {product.name} ({product.code})
                                     </p>
                                     <div className="flex flex-wrap gap-2">
+                                        {canUpiPay && (
+                                            <button
+                                                type="button"
+                                                disabled={purchaseBusy}
+                                                onClick={() => setUpiOpen(true)}
+                                                className="nm-btn-primary min-h-[38px] px-4 py-1.5 text-xs disabled:opacity-50"
+                                            >
+                                                <QrCode size={13} /> Pay via UPI QR
+                                            </button>
+                                        )}
                                         <button
                                             type="button"
                                             disabled={purchaseBusy}
                                             onClick={() => void confirmProductPurchase('confirmed')}
-                                            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
                                         >
                                             <CheckCircle2 size={13} />
-                                            {purchaseBusy ? 'Confirming…' : 'Yes, Confirm Purchase'}
+                                            {purchaseBusy ? 'Confirming…' : 'Confirm at Counter'}
                                         </button>
                                         <button
                                             type="button"
                                             disabled={purchaseBusy}
                                             onClick={() => void confirmProductPurchase('hold_review')}
-                                            className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-1.5 text-xs font-semibold text-[#141115]"
+                                            className="nm-btn min-h-[38px] px-3.5 py-1.5 text-xs"
                                         >
-                                            <Clock size={13} /> Hold for Physical Trial
+                                            <Clock size={13} /> Hold for Trial
                                         </button>
                                     </div>
                                     {purchaseMsg && <p className="font-bold text-emerald-800">{purchaseMsg}</p>}
@@ -1341,7 +1382,22 @@ export default function Product({
                 }}
             />
 
-            {visitState && (
+            <UpiPaymentModal
+                open={upiOpen}
+                onClose={() => setUpiOpen(false)}
+                shop={shop}
+                items={[{ code: product.code, name: product.name, price_inr: product.price_inr }]}
+                busy={purchaseBusy}
+                onSubmitUpiPayment={({ upiTxnRef, notes }) =>
+                    confirmProductPurchase('confirmed', {
+                        paymentMethod: 'upi_qr',
+                        upiTxnRef,
+                        notes,
+                    })
+                }
+            />
+
+            {visitState && canAnyChat && (
                 <ShowroomChatDock
                     shop={shop}
                     visit={visitState}

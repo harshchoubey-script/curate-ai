@@ -1,7 +1,21 @@
+export interface ShopFeatureFlags {
+    smart_tryon_wizard: boolean;
+    catalogue_drawer: boolean;
+    family_circle_chat: boolean;
+    floor_salesman_chat: boolean;
+    pairing_advisor: boolean;
+    upi_online_payment: boolean;
+    customer_snap_product: boolean;
+    otp_gate_banner: boolean;
+}
+
 export interface ShopBrand {
     name: string;
     slug: string;
     brand_colour: string;
+    upi_id?: string | null;
+    upi_payee_name?: string | null;
+    feature_flags?: Partial<ShopFeatureFlags>;
 }
 
 export interface ShopSettings extends ShopBrand {
@@ -18,9 +32,13 @@ export interface StockItem {
     barcode?: string | null;
     name: string;
     category: string;
+    audience?: string | null;
+    garment_type?: string | null;
     colour: string | null;
     details: string | null;
     price_inr: number;
+    stock_qty?: number;
+    low_stock_threshold?: number;
     available: boolean;
     has_photo?: boolean;
     photo_source?: 'owner' | 'customer_pending' | 'customer_approved' | 'none';
@@ -28,6 +46,34 @@ export interface StockItem {
     purchase_url: string | null;
     url: string;
     rack?: string | null;
+}
+
+export function isShopFeatureEnabled(shop: ShopBrand | null | undefined, key: keyof ShopFeatureFlags): boolean {
+    if (!shop?.feature_flags) {
+        return true;
+    }
+    const val = shop.feature_flags[key];
+    return val === undefined ? true : Boolean(val);
+}
+
+export function buildUpiPaymentUri(params: {
+    upiId: string;
+    payeeName: string;
+    amountInr: number;
+    note?: string;
+}): string {
+    const cleanVpa = params.upiId.trim();
+    const q = new URLSearchParams();
+    q.set('pa', cleanVpa);
+    q.set('pn', params.payeeName.trim() || 'Showroom');
+    if (params.amountInr > 0) {
+        q.set('am', params.amountInr.toFixed(2));
+    }
+    q.set('cu', 'INR');
+    if (params.note?.trim()) {
+        q.set('tn', params.note.trim().slice(0, 64));
+    }
+    return `upi://pay?${q.toString()}`;
 }
 
 export interface CatalogueRow extends StockItem {

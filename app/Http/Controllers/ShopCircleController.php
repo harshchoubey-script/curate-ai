@@ -275,7 +275,7 @@ class ShopCircleController extends Controller
             ->firstOrFail();
 
         return Inertia::render('Storefront/CircleGuest', [
-            'shop' => $room->shop->only('name', 'slug', 'brand_colour'),
+            'shop' => $room->shop->publicBrandConfig(),
             'room' => $this->circle->serializeGuestRoom($room),
             'token' => $token,
         ]);

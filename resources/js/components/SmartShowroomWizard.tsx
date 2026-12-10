@@ -16,7 +16,15 @@ import BarcodeScannerModal from '@/components/BarcodeScannerModal';
 import CameraCaptureModal, { type CameraTarget } from '@/components/CameraCaptureModal';
 import type { CircleStatePayload, SessionPreviewOption } from '@/components/ShowroomChatDock';
 import TryOnComparisonPanel, { ZoomableImageFrame } from '@/components/TryOnComparisonPanel';
-import { displayPrice, shopRequest, type Preview, type ShopBrand, type StockItem } from '@/lib/showroom';
+import UpiPaymentModal from '@/components/UpiPaymentModal';
+import {
+    displayPrice,
+    isShopFeatureEnabled,
+    shopRequest,
+    type Preview,
+    type ShopBrand,
+    type StockItem,
+} from '@/lib/showroom';
 
 export type AudienceKey = 'kids' | 'teenage' | 'female' | 'male';
 
@@ -142,11 +150,16 @@ export default function SmartShowroomWizard({
     const [shareBusy, setShareBusy] = useState('');
     const [shareMsg, setShareMsg] = useState('');
 
-    // Step 5: Purchase Confirmation
+    // Step 5: Purchase Confirmation + UPI QR Modal
     const [selectedBuyCodes, setSelectedBuyCodes] = useState<string[]>([]);
     const [buyNotes, setBuyNotes] = useState('');
     const [buyBusy, setBuyBusy] = useState(false);
     const [buyResultMsg, setBuyResultMsg] = useState('');
+    const [upiModalOpen, setUpiModalOpen] = useState(false);
+
+    const canPairing = isShopFeatureEnabled(shop, 'pairing_advisor');
+    const canFamilyChat = isShopFeatureEnabled(shop, 'family_circle_chat');
+    const canUpiPay = isShopFeatureEnabled(shop, 'upi_online_payment');
 
     useEffect(() => {
         if (hasSessionSelfie && !selfieFile) {
@@ -464,7 +477,10 @@ export default function SmartShowroomWizard({
         }
     };
 
-    const submitPurchaseDecision = async (decision: 'confirmed' | 'hold_review') => {
+    const submitPurchaseDecision = async (
+        decision: 'confirmed' | 'hold_review',
+        paymentOpts?: { paymentMethod?: 'upi_qr' | 'pay_at_counter'; upiTxnRef?: string; extraNotes?: string },
+    ) => {
         if (selectedBuyCodes.length === 0) {
             setGenError('Select at least one tried item below to confirm.');
             return;
@@ -472,6 +488,7 @@ export default function SmartShowroomWizard({
         setBuyBusy(true);
         setGenError('');
         try {
+            const combinedNotes = [buyNotes.trim(), paymentOpts?.extraNotes?.trim()].filter(Boolean).join(' · ');
             const res = await shopRequest<{
                 confirmed: boolean;
                 message: string;
@@ -484,10 +501,13 @@ export default function SmartShowroomWizard({
                     audience,
                     garment_type: effectiveGarmentValue,
                     decision,
-                    notes: buyNotes.trim() || null,
+                    payment_method: paymentOpts?.paymentMethod ?? 'pay_at_counter',
+                    upi_txn_ref: paymentOpts?.upiTxnRef || null,
+                    notes: combinedNotes || null,
                 }),
             });
             setBuyResultMsg(res.message);
+            setUpiModalOpen(false);
             if (res.customer_visit) {
                 onVisitUpdated?.(res.customer_visit);
             }
@@ -498,30 +518,38 @@ export default function SmartShowroomWizard({
         }
     };
 
+    const selectedCheckoutItems = generatedItems
+        .filter((it) => selectedBuyCodes.includes(it.product.code))
+        .map((it) => ({
+            code: it.product.code,
+            name: it.product.name,
+            price_inr: it.product.price_inr,
+        }));
+
     const activeUserPhotoUrl = selfiePreview || (useSavedSelfie ? sessionSelfieUrl : null) || null;
 
     return (
-        <section className="space-y-4 rounded-3xl border-2 border-[#8B1E3F]/25 bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE7DA] pb-3">
+        <section id="tryon-studio" className="nm-card space-y-4 p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                 <div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F7EBEF] px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#8B1E3F]">
-                        <Sparkles className="h-3.5 w-3.5" /> Guided Smart Showroom Try-On &amp; Styling Studio
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#8B1E3F]/10 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#8B1E3F]">
+                        <Sparkles className="h-3.5 w-3.5" /> Smart AI Try-On Studio
                     </span>
-                    <h2 className="mt-1 font-[var(--font-display)] text-lg font-bold text-[#141115]">
-                        Scan Tag → Choose Profile → Snap 3 Angles or Compare 3 Outfits → Pairing &amp; Buy
+                    <h2 className="mt-1 font-[var(--font-display)] text-lg font-bold text-[#141115] sm:text-xl">
+                        Try On Any Garment in Seconds
                     </h2>
                 </div>
             </div>
 
-            <form onSubmit={handleGenerateSmartTryOn} className="space-y-5">
+            <form onSubmit={handleGenerateSmartTryOn} className="space-y-4">
                 {/* STEP 1: Code Scan */}
-                <div className="rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-3.5">
+                <div className="nm-card-sm p-3.5">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold text-[#141115]">
                             <span className="mr-1.5 rounded-full bg-[#8B1E3F] px-2 py-0.5 text-[10px] text-white">
-                                Step 1
+                                1
                             </span>
-                            Scan Garment QR / Barcode or Enter Tag Code
+                            Tag Code or QR (Optional)
                         </span>
                         <button
                             type="button"
@@ -529,38 +557,38 @@ export default function SmartShowroomWizard({
                                 setScannerTargetSlot('main');
                                 setScannerOpen(true);
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#141115] px-3.5 py-1.5 text-xs font-bold text-[#F7DF8D] hover:bg-[#2C2529]"
+                            className="nm-btn min-h-[38px] px-3.5 py-1.5 text-xs"
                         >
-                            <ScanBarcode className="h-3.5 w-3.5" /> Scan QR / Barcode
+                            <ScanBarcode className="h-3.5 w-3.5 text-[#8B1E3F]" /> Scan Tag
                         </button>
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex gap-2">
                         <input
                             type="text"
                             value={scannedCode}
                             onChange={(e) => setScannedCode(e.target.value)}
-                            placeholder="Scan or enter Product Code / Barcode (e.g. DPT-6102, SHG-11A, KSH-126 — or skip for unlisted)"
-                            className="min-w-[220px] flex-1 rounded-xl border border-[#DFD4C5] bg-white px-3.5 py-2 font-mono text-xs"
+                            placeholder="Enter code (e.g. DPT-6102) or skip..."
+                            className="nm-input min-w-0 flex-1 font-mono text-xs"
                         />
                         <button
                             type="button"
                             onClick={() => void lookupCode(scannedCode)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-[#8B1E3F] bg-white px-3.5 py-2 text-xs font-bold text-[#8B1E3F] hover:bg-[#FDF7F8]"
+                            className="nm-btn shrink-0 px-3.5 text-xs text-[#8B1E3F]"
                         >
-                            <QrCode className="h-3.5 w-3.5" /> Check Tag
+                            <QrCode className="h-3.5 w-3.5" /> Check
                         </button>
                     </div>
-                    {scanNote && <p className="mt-2 text-xs font-medium text-[#8B1E3F]">{scanNote}</p>}
+                    {scanNote && <p className="mt-2 text-xs font-semibold text-[#8B1E3F]">{scanNote}</p>}
                 </div>
 
                 {/* STEP 2: Audience (Kids, Teenage, Female, Male) */}
                 <div className="space-y-2">
                     <span className="block text-xs font-bold text-[#141115]">
                         <span className="mr-1.5 rounded-full bg-[#8B1E3F] px-2 py-0.5 text-[10px] text-white">
-                            Step 2
+                            2
                         </span>
-                        Select Who Is Trying It On
+                        Who Is Trying It On?
                     </span>
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                         {AUDIENCE_CARDS.map((card) => {
@@ -570,10 +598,10 @@ export default function SmartShowroomWizard({
                                     key={card.key}
                                     type="button"
                                     onClick={() => setAudience(card.key)}
-                                    className={`rounded-2xl border p-3 text-left transition ${
+                                    className={`rounded-2xl p-3 text-left transition active:scale-[0.98] ${
                                         active
-                                            ? 'border-[#8B1E3F] bg-[#8B1E3F] text-white shadow-xs'
-                                            : 'border-[#E7DED1] bg-[#FAF7F2] text-[#141115] hover:border-[#8B1E3F]'
+                                            ? 'nm-btn-primary flex-col items-start justify-start rounded-2xl'
+                                            : 'nm-card-sm text-[#141115] hover:border-[#8B1E3F]/40'
                                     }`}
                                 >
                                     <p className="text-sm font-bold">{card.label}</p>
@@ -587,24 +615,26 @@ export default function SmartShowroomWizard({
                 </div>
 
                 {/* STEP 3: Dropdown or Type Garment + Smart 3-Photo Logic */}
-                <div className="space-y-3 rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-4">
+                <div className="nm-card-sm space-y-3 p-3.5 sm:p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold text-[#141115]">
                             <span className="mr-1.5 rounded-full bg-[#8B1E3F] px-2 py-0.5 text-[10px] text-white">
-                                Step 3
+                                3
                             </span>
-                            Choose Garment from Dropdown or Type Custom Outfit
+                            Select Outfit &amp; Snap Photos
                         </span>
 
-                        <button
-                            type="button"
-                            disabled={pairingBusy}
-                            onClick={() => void askWhatSuitsWithIt()}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#F5EBD6] px-3.5 py-1.5 text-xs font-bold text-[#6F5010] hover:bg-[#EAD8B1]"
-                        >
-                            <Wand2 className="h-3.5 w-3.5 text-[#8B1E3F]" />
-                            {pairingBusy ? 'Finding Pairings…' : 'What Will Suit With It?'}
-                        </button>
+                        {canPairing && (
+                            <button
+                                type="button"
+                                disabled={pairingBusy}
+                                onClick={() => void askWhatSuitsWithIt()}
+                                className="nm-btn min-h-[38px] px-3.5 py-1 text-xs text-[#6F5010]"
+                            >
+                                <Wand2 className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                {pairingBusy ? 'Styling…' : 'What Suits With It?'}
+                            </button>
+                        )}
                     </div>
 
                     <div className="grid gap-2.5 sm:grid-cols-12">
@@ -612,14 +642,14 @@ export default function SmartShowroomWizard({
                             value={selectedKey}
                             onChange={(e) => setSelectedKey(e.target.value)}
                             aria-label="Select garment type"
-                            className="rounded-xl border border-[#DFD4C5] bg-white px-3.5 py-2.5 text-xs font-semibold sm:col-span-7"
+                            className="nm-input text-xs font-semibold sm:col-span-7"
                         >
                             {matchingGarments.map((g) => (
                                 <option key={g.key} value={g.key}>
                                     {g.label}
                                 </option>
                             ))}
-                            <option value="__custom__">✍️ Type another outfit name manually…</option>
+                            <option value="__custom__">✍️ Type custom outfit name…</option>
                         </select>
 
                         <input
@@ -634,10 +664,10 @@ export default function SmartShowroomWizard({
                             }}
                             placeholder={
                                 selectedKey === '__custom__'
-                                    ? 'Type custom outfit (e.g. Banarasi Dupatta Suit, Jodhpuri, Oversized Tee)'
-                                    : 'Optional label / shade note (e.g. Crimson Kadhua Zari)'
+                                    ? 'Type outfit (e.g. Banarasi Dupatta, Jodhpuri, Tee)'
+                                    : 'Optional shade / note (e.g. Crimson Zari)'
                             }
-                            className="rounded-xl border border-[#DFD4C5] bg-white px-3.5 py-2.5 text-xs sm:col-span-5"
+                            className="nm-input text-xs sm:col-span-5"
                         />
                     </div>
 
@@ -923,19 +953,17 @@ export default function SmartShowroomWizard({
                     )}
 
                     {/* Shopper Photo / Saved Selfie Bar */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DFD4C5] bg-white p-3 text-xs">
+                    <div className="nm-inset flex flex-wrap items-center justify-between gap-3 p-3 text-xs">
                         <div className="flex items-center gap-3">
                             {(selfiePreview || (useSavedSelfie && sessionSelfieUrl)) && (
                                 <img
                                     src={selfiePreview || sessionSelfieUrl!}
                                     alt="Your try-on photo"
-                                    className="h-12 w-12 rounded-xl object-cover"
+                                    className="h-12 w-12 rounded-xl object-cover shadow-xs"
                                 />
                             )}
                             <div>
-                                <p className="font-bold text-[#141115]">
-                                    Your Try-On Photo (Private 24h — Never Sent to Shop Staff)
-                                </p>
+                                <p className="font-bold text-[#141115]">Your Photo (Private 24h)</p>
                                 {hasSessionSelfie && !selfieFile ? (
                                     <label className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
                                         <input
@@ -943,12 +971,11 @@ export default function SmartShowroomWizard({
                                             checked={useSavedSelfie}
                                             onChange={(e) => setUseSavedSelfie(e.target.checked)}
                                         />
-                                        Reusing your saved session photo automatically
+                                        Reusing saved session photo
                                     </label>
                                 ) : (
                                     <p className="text-[11px] text-[#6B6168]">
-                                        Upload once or take a quick camera photo — reused across all {compareCount}{' '}
-                                        comparison items
+                                        Never visible to salesman or owner
                                     </p>
                                 )}
                             </div>
@@ -962,12 +989,12 @@ export default function SmartShowroomWizard({
                                     setCameraTarget('self');
                                     setCameraOpen(true);
                                 }}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#F7EBEF] px-3 py-1.5 text-xs font-bold text-[#8B1E3F]"
+                                className="nm-btn min-h-[40px] px-3.5 py-1.5 text-xs text-[#8B1E3F]"
                             >
-                                <Camera className="h-3.5 w-3.5" /> Take Selfie
+                                <Camera className="h-3.5 w-3.5" /> Selfie
                             </button>
-                            <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3 py-1.5 text-xs font-semibold text-[#141115]">
-                                Choose Photo
+                            <label className="nm-btn min-h-[40px] cursor-pointer px-3.5 py-1.5 text-xs">
+                                Upload
                                 <input
                                     type="file"
                                     accept="image/jpeg,image/png,image/webp"
@@ -979,19 +1006,17 @@ export default function SmartShowroomWizard({
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                        <span className="text-[11px] text-[#6B6168]">
-                            By generating, you consent to 24-hour private processing of your photo.
-                        </span>
+                        <span className="text-[11px] text-[#6B6168]">Private 24h AI processing</span>
                         <button
                             type="submit"
                             disabled={generating}
-                            className="inline-flex items-center gap-2 rounded-full bg-[#8B1E3F] px-6 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#6B132E] disabled:opacity-50"
+                            className="nm-btn-primary w-full px-6 py-3 text-xs sm:w-auto"
                         >
                             <Sparkles className="h-4 w-4" />
                             {generating
                                 ? 'Generating AI Look(s)…'
                                 : effectiveMode === 'complex_single_item'
-                                  ? 'Generate Multi-Angle Full Look'
+                                  ? 'Generate Multi-Angle Look'
                                   : `Generate ${compareCount > 1 ? `& Compare ${compareCount} Looks` : 'Look'}`}
                         </button>
                     </div>
@@ -1013,30 +1038,32 @@ export default function SmartShowroomWizard({
                                 : 'Inspect Your Full Multi-Angle AI Look & Share'}
                         </span>
 
-                        <div className="flex flex-wrap gap-2">
-                            <button
-                                type="button"
-                                disabled={shareBusy !== '' || hasPendingPreviews}
-                                onClick={() => void shareBatchWithFamily('group')}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#8B1E3F] px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
-                            >
-                                <Users className="h-3.5 w-3.5" />
-                                {shareBusy === 'group'
-                                    ? 'Sharing…'
-                                    : generatedItems.length > 1
-                                      ? 'Send Comparison Poll to Family Group'
-                                      : 'Send Look to Family Group'}
-                            </button>
-                            <button
-                                type="button"
-                                disabled={shareBusy !== '' || hasPendingPreviews}
-                                onClick={() => void shareBatchWithFamily('direct')}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-[#141115] bg-white px-3.5 py-1.5 text-xs font-bold text-[#141115] disabled:opacity-50"
-                            >
-                                <Lock className="h-3.5 w-3.5" />
-                                Send to 1-on-1 Side Chat
-                            </button>
-                        </div>
+                        {canFamilyChat && (
+                            <div className="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    disabled={shareBusy !== '' || hasPendingPreviews}
+                                    onClick={() => void shareBatchWithFamily('group')}
+                                    className="nm-btn-primary min-h-[38px] px-3.5 py-1.5 text-xs disabled:opacity-50"
+                                >
+                                    <Users className="h-3.5 w-3.5" />
+                                    {shareBusy === 'group'
+                                        ? 'Sharing…'
+                                        : generatedItems.length > 1
+                                          ? 'Poll Family Group'
+                                          : 'Share with Family'}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={shareBusy !== '' || hasPendingPreviews}
+                                    onClick={() => void shareBatchWithFamily('direct')}
+                                    className="nm-btn min-h-[38px] px-3.5 py-1.5 text-xs disabled:opacity-50"
+                                >
+                                    <Lock className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                    1-on-1 Side Chat
+                                </button>
+                            </div>
+                        )}
                     </div>
 
                     {shareMsg && <p className="text-xs font-bold text-emerald-800">{shareMsg}</p>}
@@ -1140,26 +1167,37 @@ export default function SmartShowroomWizard({
                                 type="text"
                                 value={buyNotes}
                                 onChange={(e) => setBuyNotes(e.target.value)}
-                                placeholder="Optional alteration / blouse stitching / billing note..."
-                                className="min-w-[210px] flex-1 rounded-xl border border-[#DFD4C5] bg-[#FAF7F2] px-3 py-2 text-xs"
+                                placeholder="Optional alteration / blouse / billing note..."
+                                className="nm-input min-w-[200px] flex-1 text-xs"
                             />
+                            {canUpiPay && (
+                                <button
+                                    type="button"
+                                    disabled={buyBusy || selectedBuyCodes.length === 0}
+                                    onClick={() => setUpiModalOpen(true)}
+                                    className="nm-btn-primary px-4 py-2 text-xs disabled:opacity-50"
+                                >
+                                    <QrCode className="h-3.5 w-3.5" />
+                                    Pay Online via UPI QR
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 disabled={buyBusy || selectedBuyCodes.length === 0}
                                 onClick={() => void submitPurchaseDecision('confirmed')}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50"
                             >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                {buyBusy ? 'Confirming…' : 'Yes, Confirm Purchase'}
+                                {buyBusy ? 'Confirming…' : 'Confirm at Counter'}
                             </button>
                             <button
                                 type="button"
                                 disabled={buyBusy || selectedBuyCodes.length === 0}
                                 onClick={() => void submitPurchaseDecision('hold_review')}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-2 text-xs font-semibold text-[#141115] hover:border-[#8B1E3F] disabled:opacity-50"
+                                className="nm-btn px-3.5 py-2 text-xs disabled:opacity-50"
                             >
                                 <Clock className="h-3.5 w-3.5 text-[#8B1E3F]" />
-                                Hold / Physical Trial First
+                                Hold for Trial
                             </button>
                         </div>
 
@@ -1205,6 +1243,20 @@ export default function SmartShowroomWizard({
                     }
                     setCameraOpen(false);
                 }}
+            />
+            <UpiPaymentModal
+                open={upiModalOpen}
+                onClose={() => setUpiModalOpen(false)}
+                shop={shop}
+                items={selectedCheckoutItems}
+                busy={buyBusy}
+                onSubmitUpiPayment={({ upiTxnRef, notes }) =>
+                    submitPurchaseDecision('confirmed', {
+                        paymentMethod: 'upi_qr',
+                        upiTxnRef,
+                        extraNotes: notes,
+                    })
+                }
             />
         </section>
     );

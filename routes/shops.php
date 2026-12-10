@@ -15,6 +15,10 @@ Route::middleware('auth')->prefix('shops')->name('shops.')->scopeBindings()->gro
     Route::get('/{shop}', [ShopController::class, 'show'])->name('show');
     Route::get('/{shop}/owner', [ShopController::class, 'ownerDashboard'])->name('owner');
     Route::get('/{shop}/owner/ai-insights', [ShopController::class, 'aiInventoryInsights'])->name('owner.ai-insights');
+    Route::patch('/{shop}/admin/controls', [ShopController::class, 'updateAdminControls'])->name('admin.controls');
+    Route::post('/{shop}/admin/stock', [ShopController::class, 'quickCreateStockItem'])->name('admin.stock.store');
+    Route::patch('/{shop}/admin/stock/{product}', [ShopController::class, 'updateStockItem'])->name('admin.stock.update');
+    Route::patch('/{shop}/admin/payments/{confirmation}', [ShopController::class, 'verifyUpiPayment'])->whereNumber('confirmation')->withoutScopedBindings()->name('admin.payments.verify');
     Route::patch('/{shop}', [ShopController::class, 'update'])->name('update');
     Route::post('/{shop}/members', [ShopController::class, 'addMember'])->name('members.add');
     Route::delete('/{shop}/members/{member}', [ShopController::class, 'removeMember'])->whereNumber('member')->name('members.remove');

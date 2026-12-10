@@ -45,11 +45,13 @@ export function StorefrontLayout({
     shop,
     title,
     action,
+    hideDefaultNav = false,
     children,
 }: {
     shop: ShopBrand;
     title: string;
     action?: ReactNode;
+    hideDefaultNav?: boolean;
     children: ReactNode;
 }) {
     const palette = {
@@ -61,20 +63,23 @@ export function StorefrontLayout({
             <Head title={title + ' · ' + shop.name} />
             <header className="storefront-header">
                 <div>
-                    <a href={'/s/' + shop.slug} className="store-brand">
-                        <span className="store-monogram">{shop.name.trim().charAt(0)}</span>
-                        {shop.name}
+                    <a href={'/s/' + shop.slug} className="store-brand text-base sm:text-xl">
+                        <span className="store-monogram shadow-sm">{shop.name.trim().charAt(0)}</span>
+                        <span className="truncate">{shop.name}</span>
                     </a>
-                    {action ?? <a className="shop-link" href={'/s/' + shop.slug}>
-                        <Store size={16} /> Catalogue
-                    </a>}
+                    {action ??
+                        (!hideDefaultNav ? (
+                            <a className="nm-btn px-3 py-1.5 text-xs" href={'/s/' + shop.slug}>
+                                <Store size={15} /> Showroom Home
+                            </a>
+                        ) : null)}
                 </div>
             </header>
             <main className="storefront-content">{children}</main>
-            <footer className="storefront-footer flex flex-wrap items-center justify-between gap-2">
-                <span>Try-on powered by Curate AI</span>
+            <footer className="storefront-footer flex flex-wrap items-center justify-between gap-2 pb-24 sm:pb-8">
+                <span>Smart Showroom powered by Curate AI</span>
                 <a href="/login" className="font-semibold text-[#8B1E3F] hover:underline">
-                    Owner / Salesman Sign In
+                    Admin / Staff Login
                 </a>
             </footer>
         </div>

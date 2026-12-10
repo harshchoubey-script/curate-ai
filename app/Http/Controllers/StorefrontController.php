@@ -84,7 +84,7 @@ class StorefrontController extends Controller
         }
 
         return Inertia::render('Storefront/Catalogue', [
-            'shop' => $shop->only('name', 'slug', 'brand_colour'),
+            'shop' => $shop->publicBrandConfig(),
             'products' => $filteredQuery->paginate(24)->withQueryString()
                 ->through(fn (Product $item) => $item->publicDetails($shop)),
             'filterOptions' => [
@@ -322,7 +322,7 @@ class StorefrontController extends Controller
         $visitItem = $visit ? $visit->items()->where('product_id', $product->id)->first() : null;
 
         return Inertia::render('Storefront/Product', [
-            'shop' => $shop->only('name', 'slug', 'brand_colour'),
+            'shop' => $shop->publicBrandConfig(),
             'product' => $details,
             'initialPreview' => $preview ? $this->previewDetails($preview) : null,
             'allowanceAvailable' => $shop->credit_balance > 0 && $shop->monthlyUsage() < $shop->monthly_limit,
@@ -388,6 +388,12 @@ SVG;
 
     public function snapProduct(Request $request, Shop $shop, MediaStorageService $media): JsonResponse
     {
+        if (! $shop->isFeatureEnabled('customer_snap_product')) {
+            throw ValidationException::withMessages([
+                'code_or_barcode' => 'Uncatalogued garment upload is currently turned off by the showroom admin.',
+            ]);
+        }
+
         $this->requireVerifiedVisit($request, $shop);
 
         $data = $request->validate([
@@ -848,6 +854,12 @@ SVG;
         Shop $shop,
         ShowroomPairingAdvisorService $advisor,
     ): JsonResponse {
+        if (! $shop->isFeatureEnabled('pairing_advisor')) {
+            throw ValidationException::withMessages([
+                'garment_type' => 'AI Pairing suggestions are currently turned off by the showroom admin.',
+            ]);
+        }
+
         $data = $request->validate([
             'audience' => ['required', Rule::in(ShowroomGarmentCatalog::AUDIENCES)],
             'garment_type' => ['required', 'string', 'max:120'],
@@ -878,13 +890,25 @@ SVG;
             'audience' => ['nullable', Rule::in(ShowroomGarmentCatalog::AUDIENCES)],
             'garment_type' => ['nullable', 'string', 'max:80'],
             'decision' => ['required', 'in:confirmed,hold_review'],
+            'payment_method' => ['nullable', 'in:upi_qr,pay_at_counter'],
+            'upi_txn_ref' => ['nullable', 'string', 'max:64'],
             'notes' => ['nullable', 'string', 'max:300'],
         ]);
 
+        $paymentMethod = $data['payment_method'] ?? 'pay_at_counter';
+        if ($paymentMethod === 'upi_qr' && ! $shop->isFeatureEnabled('upi_online_payment')) {
+            throw ValidationException::withMessages([
+                'payment_method' => 'Online UPI payment is currently turned off by the showroom admin.',
+            ]);
+        }
+        $paymentStatus = $paymentMethod === 'upi_qr' ? 'upi_submitted' : 'pending';
+        $upiTxnRef = trim((string) ($data['upi_txn_ref'] ?? '')) ?: null;
+
         $visit = $this->verifiedVisit($request, $shop);
         $confirmedCodes = [];
+        $totalInr = 0;
 
-        DB::transaction(function () use ($shop, $visit, $data, &$confirmedCodes): void {
+        DB::transaction(function () use ($shop, $visit, $data, $paymentMethod, $paymentStatus, $upiTxnRef, &$confirmedCodes, &$totalInr): void {
             foreach ($data['product_codes'] as $rawCode) {
                 $product = $this->findByCodeOrBarcode($shop, trim($rawCode));
                 if (! $product) {
@@ -893,6 +917,7 @@ SVG;
 
                 $audience = $data['audience'] ?? $product->audience ?? $visit?->audience_preference ?? 'female';
                 $garmentType = $data['garment_type'] ?? $product->garment_type ?? $product->category;
+                $totalInr += (int) $product->price_inr;
 
                 ShopPurchaseConfirmation::create([
                     'shop_id' => $shop->id,
@@ -903,6 +928,9 @@ SVG;
                     'quantity' => 1,
                     'unit_price_inr' => $product->price_inr,
                     'decision' => $data['decision'],
+                    'payment_method' => $paymentMethod,
+                    'payment_status' => $paymentStatus,
+                    'upi_txn_ref' => $upiTxnRef,
                     'notes' => $data['notes'] ?? null,
                 ]);
 
@@ -962,11 +990,17 @@ SVG;
         return response()->json([
             'confirmed' => $data['decision'] === 'confirmed',
             'decision' => $data['decision'],
+            'payment_method' => $paymentMethod,
+            'payment_status' => $paymentStatus,
+            'upi_txn_ref' => $upiTxnRef,
+            'total_inr' => $totalInr,
             'product_codes' => $confirmedCodes,
             'customer_visit' => $visit ? $this->serializeCustomerVisit($shop, $visit->fresh()) : null,
-            'message' => $data['decision'] === 'confirmed'
-                ? 'Purchase confirmed! Floor counter and Shop Owner inventory insights have been updated.'
-                : 'Saved to your trial hold list — floor staff and owner dashboard notified.',
+            'message' => $paymentMethod === 'upi_qr'
+                ? 'UPI payment submitted & order confirmed! Shop Owner dashboard and live stock updated.'
+                : ($data['decision'] === 'confirmed'
+                    ? 'Purchase confirmed! Floor counter and Shop Owner inventory insights have been updated.'
+                    : 'Saved to your trial hold list — floor staff and owner dashboard notified.'),
         ], 201);
     }
 
