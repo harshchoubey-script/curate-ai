@@ -4,6 +4,7 @@ import {
     ZoomOut,
     RotateCcw,
     Download,
+    ExternalLink,
     ChevronLeft,
     ChevronRight,
     Columns2,
@@ -11,7 +12,8 @@ import {
     Shirt,
     UserRound,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type MouseEvent, type WheelEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type TouchEvent, type WheelEvent } from 'react';
+import { createPortal } from 'react-dom';
 
 export type LightboxViewMode = 'generated' | 'user' | 'source' | 'split';
 
@@ -124,17 +126,35 @@ export default function ImageLightbox({
 
     const handleMouseUp = () => setDragging(false);
 
+    const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+        if (zoom <= 1 || e.touches.length !== 1) return;
+        const touch = e.touches[0];
+        setDragging(true);
+        dragStartRef.current = { x: touch.clientX, y: touch.clientY, panX: pan.x, panY: pan.y };
+    };
+
+    const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+        if (!dragging || zoom <= 1 || e.touches.length !== 1) return;
+        const touch = e.touches[0];
+        setPan({
+            x: dragStartRef.current.panX + (touch.clientX - dragStartRef.current.x),
+            y: dragStartRef.current.panY + (touch.clientY - dragStartRef.current.y),
+        });
+    };
+
+    const handleTouchEnd = () => setDragging(false);
+
     const toggleDoubleClick = () => {
         if (zoom > 1) {
             resetTransform();
         } else {
-            setZoom(2);
+            setZoom(2.25);
         }
     };
 
-    return (
+    const modal = (
         <div
-            className="fixed inset-0 z-50 flex flex-col bg-black/92 text-white backdrop-blur-sm"
+            className="fixed inset-0 z-[100] flex flex-col bg-black/94 text-white backdrop-blur-sm"
             onClick={onClose}
         >
             {/* Top Toolbar */}
@@ -251,6 +271,17 @@ export default function ImageLightbox({
 
                     <a
                         href={activeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                        title="Open this image separately in a new tab"
+                    >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Open Separate</span>
+                    </a>
+
+                    <a
+                        href={activeUrl}
                         download={`${item.title.replace(/[^a-z0-9_-]+/gi, '_')}.png`}
                         className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
                     >
@@ -278,6 +309,9 @@ export default function ImageLightbox({
                 onMouseMove={viewMode !== 'split' ? handleMouseMove : undefined}
                 onMouseUp={handleMouseUp}
                 onMouseLeave={handleMouseUp}
+                onTouchStart={viewMode !== 'split' ? handleTouchStart : undefined}
+                onTouchMove={viewMode !== 'split' ? handleTouchMove : undefined}
+                onTouchEnd={handleTouchEnd}
             >
                 {onChangeIndex && activeIndex !== null && activeIndex > 0 && (
                     <button
@@ -377,8 +411,10 @@ export default function ImageLightbox({
                 className="border-t border-white/10 bg-black/60 px-4 py-2 text-center text-[11px] text-white/65"
                 onClick={(e) => e.stopPropagation()}
             >
-                Scroll or double-click image to zoom • Drag to pan when zoomed • Press Esc to close
+                Scroll or double-tap image to zoom up to 400% • Drag to pan • Switch Try-On / Product / Side-by-Side above
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

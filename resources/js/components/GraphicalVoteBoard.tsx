@@ -1,4 +1,6 @@
-import { Award, Check, Heart, HelpCircle, ThumbsUp, Users, XCircle } from 'lucide-react';
+import { Award, Check, Heart, HelpCircle, Maximize2, ThumbsUp, Users, XCircle } from 'lucide-react';
+import { useState } from 'react';
+import ImageLightbox, { type LightboxItem } from '@/components/ImageLightbox';
 import { displayPrice } from '@/lib/showroom';
 
 export type VoteKey = 'love' | 'like' | 'maybe' | 'no';
@@ -18,6 +20,7 @@ export interface ComparisonPollOptionSummary {
     name: string;
     price_inr?: number;
     image_url?: string;
+    product_photo_url?: string | null;
     product_url?: string;
     vote_count: number;
     percentage: number;
@@ -352,6 +355,7 @@ export function GraphicalComparisonCards({
         name: string;
         price_inr: number;
         image_url: string;
+        product_photo_url?: string | null;
         product_url: string;
     }>;
     votesMap?: Record<string, string[]>;
@@ -359,15 +363,25 @@ export function GraphicalComparisonCards({
     onVoteOption: (optionIndex: number) => void;
     compact?: boolean;
 }) {
+    const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+    const [showSourceMap, setShowSourceMap] = useState<Record<number, boolean>>({});
     const votersPerIdx = options.map((_, idx) => (votesMap?.[String(idx)] ?? []) as string[]);
     const totalVotes = votersPerIdx.reduce((sum, list) => sum + list.length, 0);
     const maxVotes = votersPerIdx.reduce((max, list) => Math.max(max, list.length), 0);
     const leadersCount = maxVotes > 0 ? votersPerIdx.filter((l) => l.length === maxVotes).length : 0;
 
+    const lightboxItems: LightboxItem[] = options.map((opt) => ({
+        title: `${opt.label} · ${opt.name}`,
+        subtitle: `${opt.code} · ${displayPrice(opt.price_inr)}`,
+        generatedUrl: opt.image_url,
+        sourceUrl:
+            opt.product_photo_url && opt.product_photo_url !== opt.image_url ? opt.product_photo_url : null,
+    }));
+
     return (
         <div className="mt-2 space-y-2 rounded-2xl bg-[#FAF7F2] p-2.5 text-[#141115]">
             <div className="flex items-center justify-between px-0.5 text-[10px] font-bold text-[#5B5258]">
-                <span>Side-by-Side Comparison Poll</span>
+                <span>Side-by-Side Poll (Tap any image to zoom)</span>
                 <span className="rounded-full bg-white px-2 py-0.5 text-[#8B1E3F]">
                     {totalVotes} total {totalVotes === 1 ? 'vote' : 'votes'}
                 </span>
@@ -380,6 +394,11 @@ export function GraphicalComparisonCards({
                     const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
                     const isLeader = maxVotes > 0 && count === maxVotes;
                     const viewerPicked = voters.some((v) => isSameVoter(v, currentViewerName));
+                    const hasSeparateSource = Boolean(
+                        opt.product_photo_url && opt.product_photo_url !== opt.image_url,
+                    );
+                    const showingSource = Boolean(hasSeparateSource && showSourceMap[idx]);
+                    const displaySrc = showingSource ? opt.product_photo_url! : opt.image_url;
 
                     return (
                         <div
@@ -407,14 +426,47 @@ export function GraphicalComparisonCards({
                                     )}
                                 </div>
 
-                                {opt.image_url && (
-                                    <img
-                                        src={opt.image_url}
-                                        alt={opt.name}
-                                        className={`my-1.5 w-full rounded-lg bg-[#161013] object-contain ${
-                                            compact ? 'h-24' : 'h-32'
-                                        }`}
-                                    />
+                                {hasSeparateSource && (
+                                    <div className="mt-1 inline-flex rounded-full border border-[#E7DED1] bg-[#FAF7F2] p-0.5 text-[9px] font-bold">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowSourceMap((m) => ({ ...m, [idx]: false }))}
+                                            className={`rounded-full px-1.5 py-0.5 ${
+                                                !showingSource ? 'bg-[#8B1E3F] text-white' : 'text-[#5B5258]'
+                                            }`}
+                                        >
+                                            Try-On
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowSourceMap((m) => ({ ...m, [idx]: true }))}
+                                            className={`rounded-full px-1.5 py-0.5 ${
+                                                showingSource ? 'bg-[#8B1E3F] text-white' : 'text-[#5B5258]'
+                                            }`}
+                                        >
+                                            Product
+                                        </button>
+                                    </div>
+                                )}
+
+                                {displaySrc && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setLightboxIdx(idx)}
+                                        className="group relative my-1.5 block w-full cursor-zoom-in overflow-hidden rounded-lg bg-[#161013]"
+                                        title={`Tap to fullscreen zoom ${opt.label}`}
+                                    >
+                                        <img
+                                            src={displaySrc}
+                                            alt={opt.name}
+                                            className={`w-full object-contain transition group-hover:scale-[1.03] ${
+                                                compact ? 'h-28' : 'h-36'
+                                            }`}
+                                        />
+                                        <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded-full bg-black/75 px-1.5 py-0.5 text-[9px] font-bold text-white transition group-hover:bg-[#8B1E3F]">
+                                            <Maximize2 className="h-2.5 w-2.5" /> Zoom
+                                        </span>
+                                    </button>
                                 )}
 
                                 <p className="truncate text-[11px] font-bold text-[#141115]">{opt.name}</p>
@@ -464,6 +516,13 @@ export function GraphicalComparisonCards({
                     );
                 })}
             </div>
+
+            <ImageLightbox
+                items={lightboxItems}
+                activeIndex={lightboxIdx}
+                onClose={() => setLightboxIdx(null)}
+                onChangeIndex={setLightboxIdx}
+            />
         </div>
     );
 }

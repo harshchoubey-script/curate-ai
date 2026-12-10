@@ -1,12 +1,17 @@
 import { usePage } from '@inertiajs/react';
-import { Lock, Send, ShoppingBag, Sparkles, Users } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { GraphicalComparisonCards, GraphicalVerdictChart, type VoteKey } from '@/components/GraphicalVoteBoard';
+import { CornerUpLeft, Lock, Send, Sparkles, Users } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import ChatMediaCard from '@/components/ChatMediaCard';
+import {
+    GraphicalComparisonCards,
+    GraphicalVerdictChart,
+    VoterAvatarChips,
+    type VoteKey,
+} from '@/components/GraphicalVoteBoard';
 import { StorefrontLayout } from '@/components/ShowroomLayout';
-import { ZoomableImageFrame } from '@/components/TryOnComparisonPanel';
 import VoiceRecorder from '@/components/VoiceRecorder';
 import { initEcho } from '@/lib/echo';
-import { displayPrice, shopRequest, type ShopBrand } from '@/lib/showroom';
+import { shopRequest, type ShopBrand } from '@/lib/showroom';
 import type { CircleRoomItem } from '@/components/ShowroomChatDock';
 import type { SharedPageProps } from '@/types/curate';
 
@@ -25,6 +30,24 @@ const VOTE_OPTIONS: Array<{ value: 'love' | 'like' | 'maybe' | 'no'; label: stri
 
 const QUICK_EMOJIS = ['❤️', '👍', '🤔', '👎', '✨'] as const;
 
+const GUEST_QUICK_OPINIONS = [
+    '✨ Zari & border look royal on you!',
+    '🎨 Try a deeper maroon/emerald shade',
+    '💫 Best option so far — go for it!',
+    '💰 Great look for the price',
+] as const;
+
+function formatGuestClock(iso?: string | null): string {
+    if (!iso) {
+        return '';
+    }
+    try {
+        return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+        return '';
+    }
+}
+
 export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
     const { props: shared } = usePage<SharedPageProps>();
     const [room, setRoom] = useState(initialRoom);
@@ -38,8 +61,18 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
     const [body, setBody] = useState('');
     const [vote, setVote] = useState<'love' | 'like' | 'maybe' | 'no' | ''>('');
     const [voiceLocale, setVoiceLocale] = useState<'hi' | 'en' | 'ta' | 'te' | 'gu' | 'mr' | 'bn'>('hi');
+    const [replyTarget, setReplyTarget] = useState<{ sender: string; snippet: string } | null>(null);
     const [sending, setSending] = useState(false);
     const [error, setError] = useState('');
+    const bottomRef = useRef<HTMLDivElement>(null);
+    const prevCountRef = useRef<number>(initialRoom.messages.length);
+
+    useEffect(() => {
+        if (room.messages.length > prevCountRef.current) {
+            bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+        prevCountRef.current = room.messages.length;
+    }, [room.messages.length]);
 
     const refreshRoom = useCallback(async () => {
         try {
@@ -135,18 +168,24 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
             // Ignore storage error
         }
         try {
+            const finalText = body.trim()
+                ? replyTarget
+                    ? `↩ @${replyTarget.sender} ("${replyTarget.snippet}"):\n${body.trim()}`
+                    : body.trim()
+                : null;
             const res = await shopRequest<{ room: Props['room'] }>(`/circle/${token}/messages`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sender_name: guestName.trim(),
-                    body: body.trim() || null,
+                    body: finalText,
                     vote_value: vote || null,
                 }),
             });
             setRoom(res.room);
             setBody('');
             setVote('');
+            setReplyTarget(null);
         } catch (ex) {
             setError((ex as Error).message);
         } finally {
@@ -215,20 +254,33 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
             }
         >
             <div className="mx-auto mt-5 max-w-2xl overflow-hidden rounded-3xl border border-[#E7DED1] bg-white shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E7DED1] bg-[#141115] px-5 py-3.5 text-white">
-                    <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#F7DF8D]">
-                            {room.shopper_label} invited you
-                        </p>
-                        <h1 className="font-[var(--font-display)] text-lg font-bold">{room.name}</h1>
+                <div className="space-y-2 border-b border-[#E7DED1] bg-[#141115] px-5 py-3.5 text-white">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#F7DF8D]">
+                                {room.shopper_label} invited you
+                            </p>
+                            <h1 className="font-[var(--font-display)] text-lg font-bold">{room.name}</h1>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
+                            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+                            <Sparkles size={13} className="text-[#F7DF8D]" />
+                            {room.room_type === 'group' ? 'Live Group Room' : 'Live 1-on-1 Side Room'}
+                        </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
-                        <Sparkles size={13} className="text-[#F7DF8D]" />
-                        {room.room_type === 'group' ? 'Group Room' : 'Private 1-on-1 Side Room'}
-                    </span>
+                    {room.participants.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className="text-[10px] font-bold text-white/75">In this room:</span>
+                            <VoterAvatarChips
+                                voters={room.participants}
+                                currentViewerName={guestName.trim() || null}
+                                compact
+                            />
+                        </div>
+                    )}
                 </div>
 
-                <div className="h-[420px] space-y-3 overflow-y-auto bg-[#F8F4EE] p-4">
+                <div className="h-[460px] space-y-3 overflow-y-auto bg-[#F8F4EE] p-4">
                     {room.messages.length === 0 ? (
                         <p className="py-16 text-center text-xs text-[#6B6168]">
                             Say hello and share your honest thoughts! Only people in this specific room can see your
@@ -251,15 +303,36 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                                             : 'border border-[#E7DED1] bg-white text-[#141115]'
                                     }`}
                                 >
-                                    <div className="mb-1 flex items-center gap-2">
-                                        <span className="text-[10px] font-bold opacity-80">{msg.sender_name}</span>
-                                        {msg.vote_value && (
-                                            <span className="rounded-full bg-[#F7DF8D] px-2 py-0.5 text-[9px] font-bold uppercase text-[#141115]">
-                                                {msg.vote_value}
-                                            </span>
-                                        )}
+                                    <div className="mb-1 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-[10px] font-bold opacity-85">{msg.sender_name}</span>
+                                            {msg.vote_value && (
+                                                <span className="rounded-full bg-[#F7DF8D] px-2 py-0.5 text-[9px] font-bold uppercase text-[#141115]">
+                                                    {msg.vote_value}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            {msg.created_at && (
+                                                <span className="text-[9px] opacity-65">
+                                                    {formatGuestClock(msg.created_at)}
+                                                </span>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setReplyTarget({
+                                                        sender: msg.sender_name,
+                                                        snippet: (msg.body || 'Shared look').slice(0, 48),
+                                                    })
+                                                }
+                                                className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold opacity-75 hover:bg-black/10 hover:opacity-100"
+                                            >
+                                                <CornerUpLeft className="h-2.5 w-2.5" /> Reply
+                                            </button>
+                                        </div>
                                     </div>
-                                    <p className="leading-relaxed">{msg.body}</p>
+                                    <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
 
                                     {msg.audio_url && (
                                         <div className="mt-2 space-y-1 rounded-xl bg-black/5 p-2 text-[11px]">
@@ -287,39 +360,12 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                                         />
                                     )}
 
-                                    {msg.preview_image_url && (
-                                        <div className="mt-2 w-full min-w-[230px] max-w-[320px] text-[#141115]">
-                                            <ZoomableImageFrame
-                                                src={msg.preview_image_url}
-                                                alt="Try-on preview shared by shopper"
-                                                title={msg.product?.name ?? 'Private Family Try-On'}
-                                                subtitle={
-                                                    msg.product
-                                                        ? `${msg.product.code} · ${displayPrice(msg.product.price_inr)}`
-                                                        : 'Scroll or tap + to zoom'
-                                                }
-                                                sourceUrl={msg.product?.photo_url ?? null}
-                                                aspectClass="aspect-[3/4]"
+                                    {(msg.preview_image_url || msg.product) && (
+                                        <div className="w-full min-w-[230px] max-w-[360px]">
+                                            <ChatMediaCard
+                                                previewImageUrl={msg.preview_image_url}
+                                                product={msg.product}
                                             />
-                                        </div>
-                                    )}
-
-                                    {msg.product && (
-                                        <div className="mt-2 flex items-center gap-2.5 rounded-xl bg-[#FAF7F2] p-2 text-[#141115]">
-                                            <img
-                                                src={msg.product.photo_url}
-                                                alt={msg.product.name}
-                                                className="h-12 w-12 rounded-lg object-cover"
-                                            />
-                                            <div className="min-w-0">
-                                                <p className="truncate font-bold">
-                                                    {msg.product.code} · {msg.product.name}
-                                                </p>
-                                                <p className="text-[11px] text-[#6B6168]">
-                                                    <ShoppingBag className="mr-1 inline h-3 w-3" />
-                                                    {displayPrice(msg.product.price_inr)}
-                                                </p>
-                                            </div>
                                         </div>
                                     )}
 
@@ -370,9 +416,39 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                                 currentViewerName={guestName.trim() || null}
                             />
                         )}
+                    <div ref={bottomRef} />
+                </div>
+
+                {/* 1-Tap Smart Opinion Chips for Family & Friends */}
+                <div className="flex gap-1.5 overflow-x-auto border-t border-[#F1E8DB] bg-[#FCF9F4] px-4 py-2">
+                    {GUEST_QUICK_OPINIONS.map((chip) => (
+                        <button
+                            key={chip}
+                            type="button"
+                            onClick={() => setBody(chip)}
+                            className="shrink-0 rounded-full border border-[#E6DCD0] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#4F474C] hover:border-[#8B1E3F] hover:text-[#8B1E3F]"
+                        >
+                            {chip}
+                        </button>
+                    ))}
                 </div>
 
                 <form onSubmit={send} className="space-y-2.5 border-t border-[#E7DED1] bg-white p-4">
+                    {replyTarget && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E7DED1] bg-[#FAF7F2] px-3 py-1.5 text-[11px]">
+                            <span className="truncate text-[#4F474C]">
+                                <strong className="text-[#8B1E3F]">Replying to {replyTarget.sender}:</strong>{' '}
+                                {replyTarget.snippet}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setReplyTarget(null)}
+                                className="font-bold text-[#6B6168] hover:text-[#141115]"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                    )}
                     <div className="grid gap-2 sm:grid-cols-12">
                         <input
                             type="text"

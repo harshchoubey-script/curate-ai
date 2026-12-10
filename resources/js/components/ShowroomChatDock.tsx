@@ -3,24 +3,28 @@ import {
     Check,
     Columns2,
     Copy,
+    CornerUpLeft,
     ExternalLink,
-    Heart,
+    ImagePlus,
     Lock,
+    Maximize2,
     MessageCircle,
+    Minimize2,
     Plus,
     RefreshCw,
     Scale,
     Send,
     Share2,
-    ShoppingBag,
     Sparkles,
     Users,
     X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import ChatMediaCard from '@/components/ChatMediaCard';
 import {
     GraphicalComparisonCards,
     GraphicalVerdictChart,
+    VoterAvatarChips,
     type ComparisonPollSummary,
     type RoomVoteBreakdown,
     type VoteKey,
@@ -28,7 +32,7 @@ import {
 } from '@/components/GraphicalVoteBoard';
 import VoiceRecorder from '@/components/VoiceRecorder';
 import { initEcho } from '@/lib/echo';
-import { displayPrice, shopRequest, type ShopBrand } from '@/lib/showroom';
+import { shopRequest, type ShopBrand } from '@/lib/showroom';
 import type { SharedPageProps } from '@/types/curate';
 
 export interface FloorMessageItem {
@@ -52,6 +56,7 @@ export interface CircleComparisonOption {
     name: string;
     price_inr: number;
     image_url: string;
+    product_photo_url?: string | null;
     product_url: string;
 }
 
@@ -151,6 +156,17 @@ interface ShowroomChatDockProps {
 
 const QUICK_EMOJIS = ['❤️', '👍', '🤔', '👎', '✨'] as const;
 
+function formatChatClock(iso?: string | null): string {
+    if (!iso) {
+        return '';
+    }
+    try {
+        return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+        return '';
+    }
+}
+
 export default function ShowroomChatDock({
     shop,
     visit,
@@ -169,6 +185,7 @@ export default function ShowroomChatDock({
     const { props: shared } = usePage<SharedPageProps>();
     const [activeTab, setActiveTab] = useState<'owner' | 'circle'>(preferredTab);
     const [dualView, setDualView] = useState(false);
+    const [expandedView, setExpandedView] = useState(false);
 
     // Chat 1: Owner & Salesman Floor Staff
     const [floorMessages, setFloorMessages] = useState<FloorMessageItem[]>(visit.messages ?? []);
@@ -184,6 +201,8 @@ export default function ShowroomChatDock({
     const [circleSending, setCircleSending] = useState(false);
     const [voiceLocale, setVoiceLocale] = useState<'en' | 'hi' | 'ta' | 'te' | 'gu' | 'mr' | 'bn'>('hi');
     const [comparingOpen, setComparingOpen] = useState(false);
+    const [shareLookOpen, setShareLookOpen] = useState(false);
+    const [replyTarget, setReplyTarget] = useState<{ sender: string; snippet: string } | null>(null);
     const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
     const [compareTitle, setCompareTitle] = useState('');
     const [creatingRoom, setCreatingRoom] = useState(false);
@@ -193,6 +212,9 @@ export default function ShowroomChatDock({
     const [summarizing, setSummarizing] = useState(false);
     const [circleError, setCircleError] = useState('');
     const inviteInputRef = useRef<HTMLInputElement>(null);
+    const floorEndRef = useRef<HTMLDivElement>(null);
+    const circleEndRef = useRef<HTMLDivElement>(null);
+    const prevCountsRef = useRef<{ floor: number; circle: number }>({ floor: 0, circle: 0 });
 
     useEffect(() => {
         if (visit.messages) {
@@ -282,6 +304,25 @@ export default function ShowroomChatDock({
             }
         };
     }, [open, syncAll, shop.slug, visit.customer_code, selectedRoomId, shared.reverb]);
+
+    const activeRoomForScroll = rooms.find((r) => r.id === selectedRoomId) ?? rooms[0] ?? null;
+    const activeCircleMsgCount = activeRoomForScroll?.messages.length ?? 0;
+
+    useEffect(() => {
+        if (!open) return;
+        if (floorMessages.length > prevCountsRef.current.floor) {
+            floorEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+        prevCountsRef.current.floor = floorMessages.length;
+    }, [open, floorMessages.length]);
+
+    useEffect(() => {
+        if (!open) return;
+        if (activeCircleMsgCount > prevCountsRef.current.circle) {
+            circleEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+        prevCountsRef.current.circle = activeCircleMsgCount;
+    }, [open, activeCircleMsgCount, selectedRoomId]);
 
     if (!open) {
         return null;
@@ -411,10 +452,17 @@ export default function ShowroomChatDock({
         }
     };
 
-    const sendCircleMessage = async (text: string, attachCurrentOutfit = false) => {
+    const sendCircleMessage = async (
+        text: string,
+        attachCurrentOutfit = false,
+        explicitOutfit?: { productCode: string | null; previewId: string | null },
+    ) => {
         if (!activeRoom) return;
         const trimmed = text.trim();
         if (!trimmed) return;
+        const finalBody = replyTarget
+            ? `↩ @${replyTarget.sender} ("${replyTarget.snippet}"):\n${trimmed}`
+            : trimmed;
         setCircleSending(true);
         setCircleError('');
         try {
@@ -424,15 +472,25 @@ export default function ShowroomChatDock({
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        body: trimmed,
-                        product_code: attachCurrentOutfit ? (currentProduct?.code ?? null) : null,
-                        preview_id: attachCurrentOutfit ? (currentPreviewId ?? null) : null,
+                        body: finalBody,
+                        product_code: explicitOutfit
+                            ? explicitOutfit.productCode
+                            : attachCurrentOutfit
+                              ? (currentProduct?.code ?? null)
+                              : null,
+                        preview_id: explicitOutfit
+                            ? explicitOutfit.previewId
+                            : attachCurrentOutfit
+                              ? (currentPreviewId ?? null)
+                              : null,
                     }),
                 },
             );
             setRooms(res.rooms);
             setSummaries(res.summaries);
             setCircleInput('');
+            setReplyTarget(null);
+            setShareLookOpen(false);
         } catch (ex) {
             setCircleError((ex as Error).message);
         } finally {
@@ -534,11 +592,16 @@ export default function ShowroomChatDock({
 
     const renderOwnerPane = () => (
         <div className="flex min-h-0 flex-1 flex-col">
-            <div className="border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2">
-                <p className="text-xs font-bold text-[#141115]">Chat 1 · Owner &amp; Floor Salesman</p>
-                <p className="text-[11px] text-[#6B6168]">
-                    Item photos only — your selfie &amp; try-on never go to staff (Pass: {visit.customer_code})
-                </p>
+            <div className="flex items-center justify-between border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2">
+                <div>
+                    <p className="text-xs font-bold text-[#141115]">Chat 1 · Owner &amp; Floor Salesman</p>
+                    <p className="text-[11px] text-[#6B6168]">
+                        Item photos only — your selfie &amp; try-on never go to staff (Pass: {visit.customer_code})
+                    </p>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" /> Live
+                </span>
             </div>
 
             <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#F8F4EE] p-3">
@@ -559,28 +622,24 @@ export default function ShowroomChatDock({
                                         : 'border border-[#E7DED1] bg-white text-[#141115]'
                                 }`}
                             >
-                                <p className="mb-0.5 text-[10px] font-bold opacity-75">{msg.sender_label}</p>
-                                <p className="leading-relaxed">{msg.body}</p>
+                                <div className="mb-0.5 flex items-center justify-between gap-3">
+                                    <p className="text-[10px] font-bold opacity-80">{msg.sender_label}</p>
+                                    {msg.created_at && (
+                                        <span className="text-[9px] opacity-65">{formatChatClock(msg.created_at)}</span>
+                                    )}
+                                </div>
+                                <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
                                 {msg.product && (
-                                    <div className="mt-2 flex items-center gap-2 rounded-xl border border-black/10 bg-[#FAF7F2] p-2 text-[#141115]">
-                                        <img
-                                            src={msg.product.photo_url}
-                                            alt={msg.product.name}
-                                            className="h-10 w-10 rounded-lg object-cover"
-                                        />
-                                        <div className="min-w-0 flex-1">
-                                            <p className="truncate text-[11px] font-bold">
-                                                {msg.product.code} · {msg.product.name}
-                                            </p>
-                                            <p className="text-[10px] text-[#6B6168]">
-                                                {displayPrice(msg.product.price_inr)}
-                                            </p>
-                                            {onToggleProduct && (
-                                                <div className="mt-1 flex gap-1.5">
+                                    <ChatMediaCard
+                                        product={msg.product}
+                                        compact
+                                        actions={
+                                            onToggleProduct ? (
+                                                <div className="flex gap-1.5">
                                                     <button
                                                         type="button"
                                                         onClick={() => void onToggleProduct(msg.product!.code, 'like')}
-                                                        className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#8B1E3F]"
+                                                        className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#8B1E3F] shadow-2xs"
                                                     >
                                                         {visit.liked_codes.includes(msg.product.code)
                                                             ? '♥ Liked'
@@ -589,21 +648,22 @@ export default function ShowroomChatDock({
                                                     <button
                                                         type="button"
                                                         onClick={() => void onToggleProduct(msg.product!.code, 'cart')}
-                                                        className="rounded-full bg-[#141115] px-2 py-0.5 text-[10px] font-semibold text-white"
+                                                        className="rounded-full bg-[#141115] px-2.5 py-0.5 text-[10px] font-semibold text-white"
                                                     >
                                                         {visit.cart_codes.includes(msg.product.code)
-                                                            ? 'In Cart'
+                                                            ? '✓ In Cart'
                                                             : '+ Cart'}
                                                     </button>
                                                 </div>
-                                            )}
-                                        </div>
-                                    </div>
+                                            ) : null
+                                        }
+                                    />
                                 )}
                             </div>
                         </div>
                     ))
                 )}
+                <div ref={floorEndRef} />
             </div>
 
             <div className="flex gap-1.5 overflow-x-auto border-t border-[#F1E8DB] bg-white px-3 py-1.5">
@@ -778,6 +838,18 @@ export default function ShowroomChatDock({
                             aria-label="Private room invite URL"
                             className="w-full rounded-lg border border-[#E7DED1] bg-[#FAF7F2] px-2 py-1 font-mono text-[10px] text-[#4F474C] focus:border-[#8B1E3F] focus:outline-none"
                         />
+                        {activeRoom.participants.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-800">
+                                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" /> Active:
+                                </span>
+                                <VoterAvatarChips
+                                    voters={activeRoom.participants}
+                                    currentViewerName={viewerName}
+                                    compact
+                                />
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -822,15 +894,37 @@ export default function ShowroomChatDock({
                                         : 'border border-[#E7DED1] bg-white text-[#141115]'
                                 }`}
                             >
-                                <div className="mb-0.5 flex items-center gap-2">
-                                    <span className="text-[10px] font-bold opacity-80">{msg.sender_name}</span>
-                                    {msg.vote_value && (
-                                        <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#141115]">
-                                            {msg.vote_value}
-                                        </span>
-                                    )}
+                                <div className="mb-0.5 flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-[10px] font-bold opacity-85">{msg.sender_name}</span>
+                                        {msg.vote_value && (
+                                            <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#141115]">
+                                                {msg.vote_value}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        {msg.created_at && (
+                                            <span className="text-[9px] opacity-65">
+                                                {formatChatClock(msg.created_at)}
+                                            </span>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setReplyTarget({
+                                                    sender: msg.sender_name,
+                                                    snippet: (msg.body || 'Shared look').slice(0, 48),
+                                                })
+                                            }
+                                            className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold opacity-75 hover:bg-black/10 hover:opacity-100"
+                                            title={`Reply to ${msg.sender_name}`}
+                                        >
+                                            <CornerUpLeft className="h-2.5 w-2.5" /> Reply
+                                        </button>
+                                    </div>
                                 </div>
-                                <p className="leading-relaxed">{msg.body}</p>
+                                <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
 
                                 {msg.audio_url && (
                                     <div className="mt-2 space-y-1 rounded-xl bg-black/5 p-2 text-[11px]">
@@ -859,33 +953,12 @@ export default function ShowroomChatDock({
                                     />
                                 )}
 
-                                {msg.preview_image_url && (
-                                    <img
-                                        src={msg.preview_image_url}
-                                        alt="Shared try-on preview"
-                                        className="mt-2 max-h-40 w-full rounded-xl object-contain bg-[#161013]"
+                                {(msg.preview_image_url || msg.product) && (
+                                    <ChatMediaCard
+                                        previewImageUrl={msg.preview_image_url}
+                                        product={msg.product}
+                                        compact={!expandedView}
                                     />
-                                )}
-
-                                {msg.product && (
-                                    <a
-                                        href={msg.product.url}
-                                        className="mt-2 flex items-center gap-2 rounded-xl border border-black/10 bg-[#FAF7F2] p-2 text-[#141115]"
-                                    >
-                                        <img
-                                            src={msg.product.photo_url}
-                                            alt={msg.product.name}
-                                            className="h-10 w-10 rounded-lg object-cover"
-                                        />
-                                        <div className="min-w-0 flex-1">
-                                            <p className="truncate text-[11px] font-bold">
-                                                {msg.product.code} · {msg.product.name}
-                                            </p>
-                                            <p className="text-[10px] text-[#6B6168]">
-                                                {displayPrice(msg.product.price_inr)}
-                                            </p>
-                                        </div>
-                                    </a>
                                 )}
 
                                 {/* Interactive Reactions */}
@@ -983,7 +1056,59 @@ export default function ShowroomChatDock({
                         )}
                     </div>
                 )}
+                <div ref={circleEndRef} />
             </div>
+
+            {/* 1-Tap Share Any Session Try-On Look Drawer */}
+            {shareLookOpen && (
+                <div className="space-y-2 border-t border-[#E7DED1] bg-[#FAF7F2] p-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#8B1E3F]">
+                            Tap a Generated Try-On Look to Share in {activeRoom?.name}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setShareLookOpen(false)}
+                            className="text-[11px] font-semibold text-[#6B6168]"
+                        >
+                            Close
+                        </button>
+                    </div>
+                    {sessionPreviews.length === 0 ? (
+                        <p className="text-[11px] text-[#6B6168]">
+                            Generate an AI try-on look first — it will appear here for 1-tap sharing into any room.
+                        </p>
+                    ) : (
+                        <div className="flex gap-2 overflow-x-auto pb-1">
+                            {sessionPreviews.map((sp) => (
+                                <button
+                                    key={sp.id}
+                                    type="button"
+                                    disabled={circleSending}
+                                    onClick={() =>
+                                        void sendCircleMessage(
+                                            `How does ${sp.product_name} (${sp.product_code}) look on me?`,
+                                            false,
+                                            { productCode: sp.product_code, previewId: sp.id },
+                                        )
+                                    }
+                                    className="w-24 shrink-0 overflow-hidden rounded-xl border border-[#E7DED1] bg-white p-1 text-left transition hover:border-[#8B1E3F]"
+                                >
+                                    <img
+                                        src={sp.image_url}
+                                        alt={sp.product_name}
+                                        className="h-16 w-full rounded-lg bg-[#161013] object-contain"
+                                    />
+                                    <p className="mt-1 truncate text-[10px] font-bold text-[#141115]">
+                                        {sp.product_code}
+                                    </p>
+                                    <p className="truncate text-[9px] text-[#8B1E3F]">Tap to send</p>
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* AI Summarize + Compare Looks Action Bar */}
             {comparingOpen && (
@@ -1086,11 +1211,27 @@ export default function ShowroomChatDock({
                 {activeRoom && (
                     <button
                         type="button"
-                        onClick={() => setComparingOpen((v) => !v)}
+                        onClick={() => {
+                            setComparingOpen((v) => !v);
+                            setShareLookOpen(false);
+                        }}
                         className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F]"
                     >
                         <Scale className="h-3 w-3 text-[#8B1E3F]" />
                         Compare A vs B
+                    </button>
+                )}
+                {activeRoom && sessionPreviews.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setShareLookOpen((v) => !v);
+                            setComparingOpen(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] hover:border-[#8B1E3F]"
+                    >
+                        <ImagePlus className="h-3 w-3" />
+                        Share Look ({sessionPreviews.length})
                     </button>
                 )}
                 {currentProduct && activeRoom && (
@@ -1110,7 +1251,44 @@ export default function ShowroomChatDock({
                 )}
             </div>
 
+            {/* Quick Interactive Conversation Starters */}
+            {activeRoom && (
+                <div className="flex gap-1.5 overflow-x-auto border-t border-[#F4EDE2] bg-[#FCF9F4] px-3 py-1.5">
+                    {[
+                        '👀 Which shade suits me better?',
+                        '💍 Good for wedding / reception?',
+                        '💰 Is this worth the price?',
+                        '✨ Check the zari border & zoom in!',
+                    ].map((prompt) => (
+                        <button
+                            key={prompt}
+                            type="button"
+                            disabled={circleSending}
+                            onClick={() => void sendCircleMessage(prompt, false)}
+                            className="shrink-0 rounded-full border border-[#E6DCD0] bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#4F474C] hover:border-[#8B1E3F] hover:text-[#8B1E3F]"
+                        >
+                            {prompt}
+                        </button>
+                    ))}
+                </div>
+            )}
+
             <div className="space-y-1.5 border-t border-[#E7DED1] bg-white p-2.5">
+                {replyTarget && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E7DED1] bg-[#FAF7F2] px-2.5 py-1 text-[10px]">
+                        <span className="truncate text-[#4F474C]">
+                            <strong className="text-[#8B1E3F]">Replying to {replyTarget.sender}:</strong>{' '}
+                            {replyTarget.snippet}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setReplyTarget(null)}
+                            className="font-bold text-[#6B6168] hover:text-[#141115]"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                )}
                 {/* 1-Tap Quick Vote Strip (Included in Live Vote Chart & AI Summary) */}
                 {activeRoom && (
                     <div className="flex flex-wrap items-center gap-1">
@@ -1184,8 +1362,16 @@ export default function ShowroomChatDock({
 
     return (
         <div
-            className={`fixed right-4 bottom-4 z-50 flex h-[540px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-3xl border border-[#E7DED1] bg-white shadow-2xl transition-all ${
-                dualView ? 'w-[760px]' : 'w-[380px]'
+            className={`fixed right-4 bottom-4 z-50 flex max-h-[calc(100vh-1.5rem)] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-3xl border border-[#E7DED1] bg-white shadow-2xl transition-all ${
+                expandedView ? 'h-[78vh]' : 'h-[560px]'
+            } ${
+                dualView
+                    ? expandedView
+                        ? 'w-[960px]'
+                        : 'w-[760px]'
+                    : expandedView
+                      ? 'w-[540px]'
+                      : 'w-[400px]'
             }`}
         >
             {/* Unified Dual Chat Header */}
@@ -1221,6 +1407,17 @@ export default function ShowroomChatDock({
                 </div>
 
                 <div className="flex items-center gap-1">
+                    <button
+                        type="button"
+                        onClick={() => setExpandedView((v) => !v)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            expandedView ? 'bg-[#8B1E3F] text-white' : 'bg-white/10 text-white hover:bg-white/20'
+                        }`}
+                        title={expandedView ? 'Compact chat window' : 'Expand chat window for larger photos'}
+                    >
+                        {expandedView ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                        <span className="hidden sm:inline">{expandedView ? 'Compact' : 'Expand'}</span>
+                    </button>
                     <button
                         type="button"
                         onClick={() => setDualView((v) => !v)}

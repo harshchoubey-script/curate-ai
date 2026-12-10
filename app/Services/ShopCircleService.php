@@ -407,6 +407,7 @@ class ShopCircleService
                         'image_url' => $itemPreview
                             ? URL::temporarySignedRoute('storefront.shared', $itemPreview->expires_at, ['preview' => $itemPreview])
                             : ($item['photo_url'] ?? ''),
+                        'product_photo_url' => $item['photo_url'] ?? null,
                         'product_url' => $item['product_url'] ?? '',
                     ];
                 })->values()->all();

@@ -5,6 +5,7 @@ import {
     DoorOpen,
     Heart,
     MapPin,
+    Maximize2,
     MessageSquare,
     PackageCheck,
     Search,
@@ -14,8 +15,10 @@ import {
     Tag,
     UserCheck,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import AppShell from '@/components/AppShell';
+import ChatMediaCard from '@/components/ChatMediaCard';
+import ImageLightbox, { type LightboxItem } from '@/components/ImageLightbox';
 import { initEcho } from '@/lib/echo';
 import { displayPrice, rupees, shopRequest, type ShopBrand } from '@/lib/showroom';
 import type { SharedPageProps } from '@/types/curate';
@@ -142,6 +145,17 @@ export default function FloorDesk({
     const [updatingItemId, setUpdatingItemId] = useState<number | null>(null);
     const [lookupCode, setLookupCode] = useState('');
     const [lookupError, setLookupError] = useState('');
+    const [zoomItem, setZoomItem] = useState<LightboxItem | null>(null);
+    const chatEndRef = useRef<HTMLDivElement>(null);
+    const prevMsgCountRef = useRef<number>(initialSelected?.messages.length ?? 0);
+
+    useEffect(() => {
+        const currentCount = selected?.messages.length ?? 0;
+        if (currentCount > prevMsgCountRef.current) {
+            chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+        prevMsgCountRef.current = currentCount;
+    }, [selected?.messages.length]);
 
     const base = '/shops/' + shop.slug;
 
@@ -387,11 +401,27 @@ export default function FloorDesk({
                                     className="space-y-2.5 rounded-2xl border border-amber-200 bg-white p-3"
                                 >
                                     <div className="flex items-center gap-3">
-                                        <img
-                                            src={item.photo_url}
-                                            alt={item.name}
-                                            className="h-14 w-14 shrink-0 rounded-xl bg-[#161013] object-cover"
-                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setZoomItem({
+                                                    title: `${item.code} · ${item.name}`,
+                                                    subtitle: `${item.rack || 'Display'} · ${displayPrice(item.price_inr)}`,
+                                                    generatedUrl: item.photo_url,
+                                                })
+                                            }
+                                            className="group relative h-14 w-14 shrink-0 cursor-zoom-in overflow-hidden rounded-xl bg-[#161013]"
+                                            title="Tap to zoom garment photo"
+                                        >
+                                            <img
+                                                src={item.photo_url}
+                                                alt={item.name}
+                                                className="h-full w-full object-cover transition group-hover:scale-105"
+                                            />
+                                            <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[8px] font-bold text-white">
+                                                Zoom
+                                            </span>
+                                        </button>
                                         <div className="min-w-0">
                                             <p className="truncate font-mono text-[11px] font-bold text-[#8B1E3F]">
                                                 {item.code}
@@ -627,11 +657,27 @@ export default function FloorDesk({
                                                     className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-3"
                                                 >
                                                     <div className="flex min-w-0 items-center gap-3">
-                                                        <img
-                                                            src={item.photo_url}
-                                                            alt={item.name}
-                                                            className="h-14 w-14 rounded-xl bg-white object-cover"
-                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setZoomItem({
+                                                                    title: `${item.code} · ${item.name}`,
+                                                                    subtitle: `${item.rack || 'Main Display'} · ${rupees(item.price_inr)}`,
+                                                                    generatedUrl: item.photo_url,
+                                                                })
+                                                            }
+                                                            className="group relative h-14 w-14 shrink-0 cursor-zoom-in overflow-hidden rounded-xl bg-white"
+                                                            title="Tap to zoom garment photo"
+                                                        >
+                                                            <img
+                                                                src={item.photo_url}
+                                                                alt={item.name}
+                                                                className="h-full w-full object-cover transition group-hover:scale-105"
+                                                            />
+                                                            <span className="absolute right-1 bottom-1 rounded-full bg-black/70 p-0.5 text-white">
+                                                                <Maximize2 className="h-2.5 w-2.5" />
+                                                            </span>
+                                                        </button>
                                                         <div className="min-w-0">
                                                             <p className="text-sm font-bold text-[#141115]">
                                                                 {item.name}
@@ -693,11 +739,27 @@ export default function FloorDesk({
                                                     className="flex items-center justify-between gap-3 rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-3"
                                                 >
                                                     <div className="flex min-w-0 items-center gap-2.5">
-                                                        <img
-                                                            src={item.photo_url}
-                                                            alt={item.name}
-                                                            className="h-12 w-12 rounded-xl bg-white object-cover"
-                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setZoomItem({
+                                                                    title: `${item.code} · ${item.name}`,
+                                                                    subtitle: `${item.rack || 'Main Display'} · ${rupees(item.price_inr)}`,
+                                                                    generatedUrl: item.photo_url,
+                                                                })
+                                                            }
+                                                            className="group relative h-12 w-12 shrink-0 cursor-zoom-in overflow-hidden rounded-xl bg-white"
+                                                            title="Tap to zoom garment photo"
+                                                        >
+                                                            <img
+                                                                src={item.photo_url}
+                                                                alt={item.name}
+                                                                className="h-full w-full object-cover transition group-hover:scale-105"
+                                                            />
+                                                            <span className="absolute right-1 bottom-1 rounded-full bg-black/70 p-0.5 text-white">
+                                                                <Maximize2 className="h-2.5 w-2.5" />
+                                                            </span>
+                                                        </button>
                                                         <div className="min-w-0">
                                                             <p className="truncate text-xs font-bold text-[#141115]">
                                                                 {item.name}
@@ -763,39 +825,38 @@ export default function FloorDesk({
                                                                 : 'border border-[#E7DED1] bg-white text-[#141115]'
                                                         }`}
                                                     >
-                                                        <p className="mb-0.5 text-[10px] font-bold opacity-75">
-                                                            {msg.sender_label}
-                                                        </p>
-                                                        <p>{msg.body}</p>
+                                                        <div className="mb-0.5 flex items-center justify-between gap-3">
+                                                            <p className="text-[10px] font-bold opacity-75">
+                                                                {msg.sender_label}
+                                                            </p>
+                                                            {msg.created_at && (
+                                                                <span className="text-[9px] opacity-65">
+                                                                    {new Date(msg.created_at).toLocaleTimeString([], {
+                                                                        hour: '2-digit',
+                                                                        minute: '2-digit',
+                                                                    })}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
                                                         {msg.product && (
-                                                            <div className="mt-2 flex items-center gap-2 rounded-xl bg-[#FAF7F2] p-2 text-[#141115]">
-                                                                <img
-                                                                    src={msg.product.photo_url}
-                                                                    alt={msg.product.name}
-                                                                    className="h-10 w-10 rounded-lg object-cover"
-                                                                />
-                                                                <div className="min-w-0">
-                                                                    <p className="truncate text-[11px] font-bold">
-                                                                        {msg.product.code} · {msg.product.name}
-                                                                    </p>
-                                                                    <p className="text-[10px] text-[#6B6168]">
-                                                                        {msg.product.rack || 'Display'} ·{' '}
-                                                                        {rupees(msg.product.price_inr)}
-                                                                    </p>
-                                                                </div>
-                                                            </div>
+                                                            <ChatMediaCard
+                                                                product={msg.product}
+                                                                compact
+                                                            />
                                                         )}
                                                     </div>
                                                 </div>
                                             ))
                                         )}
+                                        <div ref={chatEndRef} />
                                     </div>
 
                                     <form
                                         onSubmit={(e) => void sendChat(e)}
                                         className="space-y-2 border-t border-[#E7DED1] bg-white p-3"
                                     >
-                                        <div className="flex flex-wrap items-center gap-2">
+                                        <div className="flex flex-wrap items-center gap-1.5">
                                             <select
                                                 value={attachCode}
                                                 onChange={(e) => setAttachCode(e.target.value)}
@@ -808,18 +869,20 @@ export default function FloorDesk({
                                                     </option>
                                                 ))}
                                             </select>
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    void sendChat(
-                                                        undefined,
-                                                        'Your selected items are ready at the trial counter!',
-                                                    )
-                                                }
-                                                className="rounded-full bg-[#FAF7F2] px-3 py-1 text-[11px] font-semibold text-[#4F474C] hover:bg-[#F3ECE2]"
-                                            >
-                                                Ready at counter
-                                            </button>
+                                            {[
+                                                'Your selected items are ready at the trial counter!',
+                                                'Pulling this piece from the rack right now.',
+                                                'Similar darker & lighter shades are also available!',
+                                            ].map((quickReply) => (
+                                                <button
+                                                    key={quickReply}
+                                                    type="button"
+                                                    onClick={() => void sendChat(undefined, quickReply)}
+                                                    className="rounded-full bg-[#FAF7F2] px-2.5 py-1 text-[10px] font-semibold text-[#4F474C] hover:bg-[#F3ECE2]"
+                                                >
+                                                    {quickReply}
+                                                </button>
+                                            ))}
                                         </div>
 
                                         <div className="flex items-center gap-2">
@@ -845,6 +908,12 @@ export default function FloorDesk({
                     </div>
                 </div>
             )}
+
+            <ImageLightbox
+                items={zoomItem ? [zoomItem] : []}
+                activeIndex={zoomItem ? 0 : null}
+                onClose={() => setZoomItem(null)}
+            />
         </AppShell>
     );
 }
