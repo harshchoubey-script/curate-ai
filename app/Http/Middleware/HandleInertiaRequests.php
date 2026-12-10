@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Shop;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -45,6 +46,11 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
             'locale' => $locale,
+            'defaultShowroom' => function (): ?array {
+                $showroom = Shop::defaultPublicShowroom();
+
+                return $showroom ? ['slug' => $showroom->slug, 'name' => $showroom->name] : null;
+            },
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),

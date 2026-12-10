@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\GracefulEncryptedString;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,6 +21,7 @@ class ShopFloorMessage extends Model
     protected function casts(): array
     {
         return [
+            'body' => GracefulEncryptedString::class,
             'read_at' => 'datetime',
         ];
     }

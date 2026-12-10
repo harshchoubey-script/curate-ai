@@ -17,6 +17,8 @@ use Throwable;
     'upi_id',
     'upi_payee_name',
     'brand_colour',
+    'brand_tagline',
+    'industry_preset',
     'monthly_limit',
     'pos_api_key',
     'feature_flags_json',
@@ -37,11 +39,55 @@ class Shop extends Model
         'otp_gate_banner' => true,
     ];
 
+    /**
+     * White-label industry presets used when pitching Curate AI to a prospective retail client.
+     *
+     * @var array<string, array{label: string, tagline: string, brand_colour: string, feature_flags: array<string, bool>}>
+     */
+    public const INDUSTRY_PRESETS = [
+        'ethnic_bridal' => [
+            'label' => 'Bridal & Ethnic Couture',
+            'tagline' => 'Sarees, lehengas & bridal couture — try every drape before you buy.',
+            'brand_colour' => '#8B1E3F',
+            'feature_flags' => ['smart_tryon_wizard' => true, 'pairing_advisor' => true, 'family_circle_chat' => true],
+        ],
+        'menswear_suiting' => [
+            'label' => 'Menswear & Bespoke Suiting',
+            'tagline' => 'Sherwanis, 3-piece suits & bandhgalas — see the fit on you instantly.',
+            'brand_colour' => '#1F3A5F',
+            'feature_flags' => ['smart_tryon_wizard' => true, 'pairing_advisor' => true, 'family_circle_chat' => true],
+        ],
+        'contemporary_fashion' => [
+            'label' => 'Contemporary Fashion Retail',
+            'tagline' => 'Compare up to 3 looks side-by-side and share with friends in one tap.',
+            'brand_colour' => '#0F766E',
+            'feature_flags' => ['smart_tryon_wizard' => true, 'catalogue_drawer' => true, 'family_circle_chat' => true],
+        ],
+        'kids_family' => [
+            'label' => 'Kids & Family Boutique',
+            'tagline' => 'Festive & everyday wear for the whole family — preview together.',
+            'brand_colour' => '#C2410C',
+            'feature_flags' => ['smart_tryon_wizard' => true, 'family_circle_chat' => true, 'pairing_advisor' => false],
+        ],
+    ];
+
     protected function casts(): array
     {
         return [
             'feature_flags_json' => 'array',
         ];
+    }
+
+    public function resolvedTagline(): string
+    {
+        $tagline = trim((string) ($this->brand_tagline ?? ''));
+        if ($tagline !== '') {
+            return $tagline;
+        }
+
+        $preset = self::INDUSTRY_PRESETS[$this->industry_preset ?? 'ethnic_bridal'] ?? self::INDUSTRY_PRESETS['ethnic_bridal'];
+
+        return $preset['tagline'];
     }
 
     /**
@@ -73,6 +119,8 @@ class Shop extends Model
             'name' => $this->name,
             'slug' => $this->slug,
             'brand_colour' => $this->brand_colour,
+            'brand_tagline' => $this->resolvedTagline(),
+            'industry_preset' => $this->industry_preset ?? 'ethnic_bridal',
             'upi_id' => $this->upi_id,
             'upi_payee_name' => $this->upi_payee_name ?: $this->name,
             'feature_flags' => $this->resolvedFeatureFlags(),
@@ -142,7 +190,15 @@ class Shop extends Model
                 return null;
             }
 
-            return static::where('slug', 'kashi-zari')->first() ?? static::orderBy('id')->first();
+            $configuredSlug = trim((string) config('curate.default_showroom_slug', ''));
+            if ($configuredSlug !== '') {
+                $configured = static::where('slug', $configuredSlug)->first();
+                if ($configured) {
+                    return $configured;
+                }
+            }
+
+            return static::orderBy('id')->first();
         } catch (Throwable) {
             return null;
         }

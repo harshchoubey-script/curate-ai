@@ -21,7 +21,7 @@ export default function ShopSettingsFields({ values, change }: Props) {
                     maxLength={120}
                     value={values.name}
                     onChange={(e) => change('name', e.target.value)}
-                    placeholder="Kashi Silks"
+                    placeholder="Your Boutique Name"
                 />
             </Field>
             <Field title="WhatsApp number with country code">

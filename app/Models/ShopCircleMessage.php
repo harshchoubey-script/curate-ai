@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\GracefulEncryptedString;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -28,6 +29,9 @@ class ShopCircleMessage extends Model
     protected function casts(): array
     {
         return [
+            'body' => GracefulEncryptedString::class,
+            'transcript' => GracefulEncryptedString::class,
+            'translated_text' => GracefulEncryptedString::class,
             'reactions_json' => 'array',
             'comparison_items_json' => 'array',
             'comparison_votes_json' => 'array',

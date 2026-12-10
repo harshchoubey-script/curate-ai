@@ -9,7 +9,8 @@ interface LandingProps {
 }
 
 export default function Landing({ isAuthenticated }: LandingProps) {
-    const { auth } = usePage<SharedPageProps>().props;
+    const { auth, defaultShowroom } = usePage<SharedPageProps>().props;
+    const showroomHref = defaultShowroom?.slug ? `/s/${defaultShowroom.slug}` : '/login';
     const [shopSlug, setShopSlug] = useState('');
 
     const portalRole = auth.user?.portal_role ?? 'customer';
@@ -20,7 +21,7 @@ export default function Landing({ isAuthenticated }: LandingProps) {
           ? `/shops/${userShopSlug}/owner`
           : portalRole === 'salesman' && userShopSlug
             ? `/shops/${userShopSlug}/floor`
-            : '/s/kashi-zari';
+            : showroomHref;
 
     const workspaceLabel = !isAuthenticated
         ? 'Sign In (Owner / Salesman)'
@@ -72,11 +73,11 @@ export default function Landing({ isAuthenticated }: LandingProps) {
 
                         <div className="mt-6 space-y-3">
                             <a
-                                href="/s/kashi-zari"
+                                href={showroomHref}
                                 className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#8B1E3F] px-6 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-[#6B132E]"
                             >
                                 <Store className="h-4 w-4" />
-                                Enter Kashi Zari Emporium
+                                Enter {defaultShowroom?.name ?? 'Demo Showroom'}
                                 <ArrowRight className="h-4 w-4" />
                             </a>
 
@@ -85,7 +86,7 @@ export default function Landing({ isAuthenticated }: LandingProps) {
                                     type="text"
                                     value={shopSlug}
                                     onChange={(e) => setShopSlug(e.target.value)}
-                                    placeholder="Other showroom code (e.g. kashi-zari)"
+                                    placeholder="Other showroom code (e.g. your-boutique)"
                                     className="w-full rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-4 py-2 text-xs text-[#141115] focus:border-[#8B1E3F] focus:outline-none"
                                 />
                                 <button

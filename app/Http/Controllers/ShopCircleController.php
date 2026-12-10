@@ -19,7 +19,6 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ShopCircleController extends Controller
 {
@@ -70,7 +69,7 @@ class ShopCircleController extends Controller
             'vote_value' => ['nullable', 'in:love,like,maybe,no'],
             'product_code' => ['nullable', 'string', 'max:64'],
             'preview_id' => ['nullable', 'string', 'max:32'],
-            'audio' => ['nullable', 'file', 'max:15360'],
+            'audio' => ['nullable', 'file', 'extensions:webm,ogg,mp3,wav,m4a,mp4,aac', 'max:15360'],
             'duration_seconds' => ['nullable', 'integer', 'min:1', 'max:300'],
             'audio_locale' => ['nullable', 'in:en,hi,ta,te,gu,mr,bn'],
         ]);
@@ -218,13 +217,13 @@ class ShopCircleController extends Controller
         return response()->json($this->circle->serializeCircleState($shop, $visit));
     }
 
-    public function audio(Request $request, Shop $shop, ShopCircleMessage $message): StreamedResponse
+    public function audio(Request $request, Shop $shop, ShopCircleMessage $message, MediaStorageService $media): \Symfony\Component\HttpFoundation\Response
     {
         $visit = $this->requireVerifiedVisit($request, $shop);
         $room = $message->room;
         abort_unless($room && $room->shop_customer_visit_id === $visit->id && $message->audio_path && Storage::disk('local')->exists($message->audio_path), 404);
 
-        return $this->streamAudio($message->audio_path);
+        return $this->streamAudio($message->audio_path, $media);
     }
 
     public function react(Request $request, Shop $shop, ShopCircleMessage $message): JsonResponse
@@ -306,7 +305,7 @@ class ShopCircleController extends Controller
             'sender_name' => ['required', 'string', 'max:80'],
             'body' => ['required_without_all:audio,vote_value', 'nullable', 'string', 'max:800'],
             'vote_value' => ['nullable', 'in:love,like,maybe,no'],
-            'audio' => ['nullable', 'file', 'max:15360'],
+            'audio' => ['nullable', 'file', 'extensions:webm,ogg,mp3,wav,m4a,mp4,aac', 'max:15360'],
             'duration_seconds' => ['nullable', 'integer', 'min:1', 'max:300'],
             'audio_locale' => ['nullable', 'in:en,hi,ta,te,gu,mr,bn'],
         ]);
@@ -364,12 +363,12 @@ class ShopCircleController extends Controller
         ]);
     }
 
-    public function guestAudio(string $token, ShopCircleMessage $message): StreamedResponse
+    public function guestAudio(string $token, ShopCircleMessage $message, MediaStorageService $media): \Symfony\Component\HttpFoundation\Response
     {
         $room = ShopCircleRoom::where('invite_token', $token)->firstOrFail();
         abort_unless($message->shop_circle_room_id === $room->id && $message->audio_path && Storage::disk('local')->exists($message->audio_path), 404);
 
-        return $this->streamAudio($message->audio_path);
+        return $this->streamAudio($message->audio_path, $media);
     }
 
     public function guestReact(Request $request, string $token, ShopCircleMessage $message): JsonResponse
@@ -445,9 +444,11 @@ class ShopCircleController extends Controller
         $transcript = null;
         $translated = null;
         $detectedLocale = $locale;
+        $tempAudioPath = null;
 
         try {
-            $stt = $aiFactory->speechToText()->transcribe(Storage::disk('local')->path($audioPath), [
+            $tempAudioPath = $media->materializeDecryptedTempFile($audioPath);
+            $stt = $aiFactory->speechToText()->transcribe($tempAudioPath, [
                 'locale' => $locale,
                 'look_title' => $room->name,
             ]);
@@ -456,6 +457,8 @@ class ShopCircleController extends Controller
             $detectedLocale = $stt->detectedLanguage ?: $locale;
         } catch (\Throwable $e) {
             report($e);
+        } finally {
+            $media->secureDeleteTempFile($tempAudioPath);
         }
 
         return [
@@ -481,21 +484,12 @@ class ShopCircleController extends Controller
         $message->update(['comparison_votes_json' => $votes]);
     }
 
-    private function streamAudio(string $path): StreamedResponse
+    private function streamAudio(string $path, MediaStorageService $media): \Symfony\Component\HttpFoundation\Response
     {
-        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-        $mime = match ($ext) {
-            'mp3' => 'audio/mpeg',
-            'wav' => 'audio/wav',
-            'ogg' => 'audio/ogg',
-            'm4a', 'mp4' => 'audio/mp4',
-            default => 'audio/webm',
-        };
-
-        return Storage::disk('local')->response($path, null, [
-            'Content-Type' => $mime,
+        return $media->streamDecryptedResponse($path, 'local', [
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
         ]);
     }
 

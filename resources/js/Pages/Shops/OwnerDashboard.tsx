@@ -23,6 +23,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { useState, type FormEvent } from 'react';
 import AppShell from '@/components/AppShell';
+import ClientPitchStudio, { type IndustryPresetOption } from '@/components/ClientPitchStudio';
 import ImageLightbox, { type LightboxItem } from '@/components/ImageLightbox';
 import {
     buildUpiPaymentUri,
@@ -150,6 +151,7 @@ interface Props {
     stockItems?: AdminStockRow[];
     upiOrders?: AdminPaymentOrderRow[];
     inventoryInsights?: InventoryInsightsPayload;
+    industryPresets?: IndustryPresetOption[];
 }
 
 const DEFAULT_FLAGS: ShopFeatureFlags = {
@@ -218,6 +220,7 @@ export default function OwnerDashboard({
     stockItems: initialStock = [],
     upiOrders: initialUpiOrders = [],
     inventoryInsights: initialInsights,
+    industryPresets = [],
 }: Props) {
     const base = '/shops/' + shop.slug;
 
@@ -492,7 +495,7 @@ export default function OwnerDashboard({
                         },
                         {
                             id: 'controls' as const,
-                            label: 'Admin Features & Customers',
+                            label: 'Branding & Features',
                             icon: SlidersHorizontal,
                             badge: null,
                         },
@@ -1111,7 +1114,7 @@ export default function OwnerDashboard({
                                     type="text"
                                     value={upiId}
                                     onChange={(e) => setUpiId(e.target.value)}
-                                    placeholder="e.g. kashizari@upi or merchant@okaxis"
+                                    placeholder="e.g. yourstore@upi or merchant@okaxis"
                                     className="nm-input w-full font-mono text-xs"
                                 />
                             </div>
@@ -1246,6 +1249,17 @@ export default function OwnerDashboard({
             {/* TAB 4: ADMIN FEATURE CONTROLS & CUSTOMER DIRECTORY */}
             {activeTab === 'controls' && (
                 <div className="space-y-5">
+                    <ClientPitchStudio
+                        shopSlug={shop.slug}
+                        storefrontUrl={storefrontUrl}
+                        initialName={shop.name}
+                        initialColour={shop.brand_colour}
+                        initialTagline={shop.brand_tagline ?? null}
+                        initialWhatsapp={shop.whatsapp_number ?? null}
+                        initialPreset={shop.industry_preset ?? 'ethnic_bridal'}
+                        presets={industryPresets}
+                        onFlagsChanged={(next) => setFlags({ ...DEFAULT_FLAGS, ...next })}
+                    />
                     <section className="nm-card space-y-4 p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>

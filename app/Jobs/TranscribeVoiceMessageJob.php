@@ -5,9 +5,9 @@ namespace App\Jobs;
 use App\Events\RoomMessageUpdated;
 use App\Models\RoomMessage;
 use App\Services\AI\AiProviderFactory;
+use App\Services\Privacy\MediaStorageService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 class TranscribeVoiceMessageJob implements ShouldQueue
@@ -22,7 +22,7 @@ class TranscribeVoiceMessageJob implements ShouldQueue
         public readonly int $messageId,
     ) {}
 
-    public function handle(AiProviderFactory $aiFactory): void
+    public function handle(AiProviderFactory $aiFactory, MediaStorageService $media): void
     {
         $message = RoomMessage::with(['look', 'room', 'campaign'])->find($this->messageId);
         if (! $message || ! $message->attachment_path) {
@@ -30,10 +30,11 @@ class TranscribeVoiceMessageJob implements ShouldQueue
         }
 
         $disk = $message->attachment_disk ?: 'local';
-        $audioPath = Storage::disk($disk)->path($message->attachment_path);
+        $tempAudioPath = null;
 
         try {
-            $result = $aiFactory->speechToText()->transcribe($audioPath, [
+            $tempAudioPath = $media->materializeDecryptedTempFile($message->attachment_path, $disk);
+            $result = $aiFactory->speechToText()->transcribe($tempAudioPath, [
                 'look_title' => $message->look?->title ?? $message->campaign?->primaryLook?->title,
             ]);
 
@@ -45,6 +46,7 @@ class TranscribeVoiceMessageJob implements ShouldQueue
         } catch (Throwable) {
             $message->update(['transcription_status' => 'failed']);
         } finally {
+            $media->secureDeleteTempFile($tempAudioPath);
             event(new RoomMessageUpdated($message->fresh()));
         }
     }

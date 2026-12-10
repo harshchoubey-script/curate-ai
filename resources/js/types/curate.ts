@@ -18,6 +18,7 @@ export interface SharedPageProps {
         user: AuthUser | null;
     };
     locale: Locale;
+    defaultShowroom?: { slug: string; name: string } | null;
     flash: {
         success: string | null;
         error: string | null;

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\GracefulEncryptedString;
 use App\Enums\SummaryScope;
 use App\Models\Concerns\HasPublicUlid;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -31,6 +32,8 @@ class AiSummary extends Model
     {
         return [
             'scope_type' => SummaryScope::class,
+            'summary_text' => GracefulEncryptedString::class,
+            'customer_correction_note' => GracefulEncryptedString::class,
             'included_room_ids' => 'array',
             'included_participant_ids' => 'array',
             'structured_payload' => 'array',

@@ -13,6 +13,8 @@ export interface ShopBrand {
     name: string;
     slug: string;
     brand_colour: string;
+    brand_tagline?: string | null;
+    industry_preset?: string | null;
     upi_id?: string | null;
     upi_payee_name?: string | null;
     feature_flags?: Partial<ShopFeatureFlags>;

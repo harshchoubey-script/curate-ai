@@ -9,7 +9,8 @@ interface AppShellProps extends PropsWithChildren {
 }
 
 export default function AppShell({ active, children }: AppShellProps) {
-    const { auth, locale, flash } = usePage<SharedPageProps>().props;
+    const { auth, locale, flash, defaultShowroom } = usePage<SharedPageProps>().props;
+    const showroomHref = defaultShowroom?.slug ? `/s/${defaultShowroom.slug}` : '/';
     const t = useTranslations(locale);
 
     const switchLocale = (next: Locale) => {
@@ -25,18 +26,19 @@ export default function AppShell({ active, children }: AppShellProps) {
                   { key: 'owner' as const, label: 'Owner Dashboard', href: `/shops/${shopSlug}/owner`, icon: BarChart3 },
                   { key: 'shops' as const, label: 'Inventory & POS', href: `/shops/${shopSlug}`, icon: Store },
                   { key: 'floor' as const, label: 'Salesman Desk', href: `/shops/${shopSlug}/floor`, icon: Users },
+                  { key: 'studio' as const, label: 'All Clients', href: '/shops?manage=1', icon: Sparkles },
               ]
             : portalRole === 'salesman' && shopSlug
               ? [{ key: 'floor' as const, label: 'Salesman Floor Desk', href: `/shops/${shopSlug}/floor`, icon: Users }]
-              : [{ key: 'shops' as const, label: 'Showroom', href: '/s/kashi-zari', icon: Store }];
+              : [{ key: 'shops' as const, label: 'Showroom', href: showroomHref, icon: Store }];
 
     const brandHome = !auth.user
-        ? '/s/kashi-zari'
+        ? showroomHref
         : portalRole === 'shop_owner' && shopSlug
           ? `/shops/${shopSlug}/owner`
           : portalRole === 'salesman' && shopSlug
             ? `/shops/${shopSlug}/floor`
-            : '/s/kashi-zari';
+            : showroomHref;
 
     return (
         <div className="min-h-screen bg-[#F1ECE3] text-[#141115] pb-20 md:pb-8">

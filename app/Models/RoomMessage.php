@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\GracefulEncryptedString;
 use App\Enums\MessageType;
 use App\Models\Concerns\HasPublicUlid;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -36,6 +37,9 @@ class RoomMessage extends Model
     {
         return [
             'message_type' => MessageType::class,
+            'body' => GracefulEncryptedString::class,
+            'transcript' => GracefulEncryptedString::class,
+            'translated_text' => GracefulEncryptedString::class,
             'audio_duration_seconds' => 'integer',
             'reactions_json' => 'array',
         ];

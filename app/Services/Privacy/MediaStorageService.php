@@ -2,38 +2,190 @@
 
 namespace App\Services\Privacy;
 
+use finfo;
+use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 class MediaStorageService
 {
+    public const ENCRYPTION_MAGIC = 'CENC1';
+
+    private const CIPHER = 'aes-256-gcm';
+
+    private const IV_LENGTH = 12;
+
+    private const TAG_LENGTH = 16;
+
     public function storePrivateImage(UploadedFile $file, string $directory, string $disk = 'local'): string
     {
         $bytes = (string) file_get_contents($file->getRealPath());
         $ext = strtolower($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'jpg');
+        if (! in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
+            $ext = 'jpg';
+        }
+
+        if (@getimagesizefromstring($bytes) === false) {
+            throw new RuntimeException('Uploaded file is not a valid image.');
+        }
 
         if (in_array($ext, ['jpg', 'jpeg'], true)) {
             $bytes = $this->normalizeJpegOrientationAndStripExif($file->getRealPath(), $bytes);
         }
 
         $path = trim($directory, '/').'/'.Str::ulid().'.'.$ext;
-        Storage::disk($disk)->put($path, $bytes);
+        $this->putEncryptedBytes($path, $bytes, $disk);
 
         return $path;
     }
 
     public function storePrivateAudio(UploadedFile $file, string $directory, string $disk = 'local'): string
     {
+        $bytes = (string) file_get_contents($file->getRealPath());
         $ext = strtolower($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'webm');
+        if (! in_array($ext, ['webm', 'ogg', 'mp3', 'wav', 'm4a', 'mp4', 'aac'], true)) {
+            $ext = 'webm';
+        }
         $path = trim($directory, '/').'/'.Str::ulid().'.'.$ext;
-        Storage::disk($disk)->putFileAs(
-            dirname($path),
-            $file,
-            basename($path),
-        );
+        $this->putEncryptedBytes($path, $bytes, $disk);
 
         return $path;
+    }
+
+    public function isEncryptedPayload(string $bytes): bool
+    {
+        return str_starts_with($bytes, self::ENCRYPTION_MAGIC);
+    }
+
+    public function encryptBytes(string $plainBytes): string
+    {
+        if ($this->isEncryptedPayload($plainBytes)) {
+            return $plainBytes;
+        }
+
+        $iv = random_bytes(self::IV_LENGTH);
+        $tag = '';
+        $ciphertext = openssl_encrypt(
+            $plainBytes,
+            self::CIPHER,
+            $this->deriveMediaKey(),
+            OPENSSL_RAW_DATA,
+            $iv,
+            $tag,
+            self::ENCRYPTION_MAGIC,
+            self::TAG_LENGTH,
+        );
+
+        if ($ciphertext === false || strlen($tag) !== self::TAG_LENGTH) {
+            throw new RuntimeException('Unable to encrypt private media payload.');
+        }
+
+        return self::ENCRYPTION_MAGIC.$iv.$tag.$ciphertext;
+    }
+
+    public function decryptBytes(string $storedBytes): string
+    {
+        if (! $this->isEncryptedPayload($storedBytes)) {
+            return $storedBytes;
+        }
+
+        $headerLength = strlen(self::ENCRYPTION_MAGIC) + self::IV_LENGTH + self::TAG_LENGTH;
+        if (strlen($storedBytes) < $headerLength) {
+            throw new RuntimeException('Corrupted encrypted media header.');
+        }
+
+        $magicLen = strlen(self::ENCRYPTION_MAGIC);
+        $iv = substr($storedBytes, $magicLen, self::IV_LENGTH);
+        $tag = substr($storedBytes, $magicLen + self::IV_LENGTH, self::TAG_LENGTH);
+        $ciphertext = substr($storedBytes, $headerLength);
+
+        $plain = openssl_decrypt(
+            $ciphertext,
+            self::CIPHER,
+            $this->deriveMediaKey(),
+            OPENSSL_RAW_DATA,
+            $iv,
+            $tag,
+            self::ENCRYPTION_MAGIC,
+        );
+
+        if ($plain === false) {
+            throw new RuntimeException('Encrypted media authentication failed.');
+        }
+
+        return $plain;
+    }
+
+    public function putEncryptedBytes(string $path, string $plainBytes, string $disk = 'local'): void
+    {
+        $stored = Storage::disk($disk)->put($path, $this->encryptBytes($plainBytes));
+        if (! $stored) {
+            throw new RuntimeException('Unable to persist encrypted media file.');
+        }
+    }
+
+    public function getDecryptedBytes(string $path, string $disk = 'local'): string
+    {
+        $stored = Storage::disk($disk)->get($path);
+        if ($stored === null) {
+            throw new RuntimeException("Stored media file not found: {$path}");
+        }
+
+        return $this->decryptBytes($stored);
+    }
+
+    public function materializeDecryptedTempFile(string $path, string $disk = 'local', ?string $extHint = null): string
+    {
+        $bytes = $this->getDecryptedBytes($path, $disk);
+        $ext = strtolower($extHint ?: pathinfo($path, PATHINFO_EXTENSION) ?: 'bin');
+        $safeExt = preg_replace('/[^a-z0-9]/', '', $ext) ?: 'bin';
+        $tempPath = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.'curate_dec_'.Str::ulid().'.'.$safeExt;
+
+        if (file_put_contents($tempPath, $bytes, LOCK_EX) === false) {
+            throw new RuntimeException('Unable to materialize ephemeral decrypted file.');
+        }
+        @chmod($tempPath, 0600);
+
+        return $tempPath;
+    }
+
+    public function secureDeleteTempFile(?string $tempPath): void
+    {
+        if (! $tempPath || ! is_file($tempPath)) {
+            return;
+        }
+
+        $size = (int) @filesize($tempPath);
+        if ($size > 0) {
+            @file_put_contents($tempPath, str_repeat("\0", min($size, 1048576)));
+        }
+        @unlink($tempPath);
+    }
+
+    /**
+     * Decrypt and return a private or catalogue media asset with strict anti-sniffing headers.
+     *
+     * @param  array<string, string>  $extraHeaders
+     */
+    public function streamDecryptedResponse(string $path, string $disk = 'local', array $extraHeaders = []): Response
+    {
+        if (! Storage::disk($disk)->exists($path)) {
+            abort(404);
+        }
+
+        $bytes = $this->getDecryptedBytes($path, $disk);
+        $mime = $this->detectMimeType($path, $bytes);
+
+        $headers = array_merge([
+            'Content-Type' => $mime,
+            'Content-Length' => (string) strlen($bytes),
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ], $extraHeaders);
+
+        return response($bytes, 200, $headers);
     }
 
     public function deleteIfPresent(?string $path, string $disk = 'local'): void
@@ -66,7 +218,7 @@ class MediaStorageService
 
         $images = [];
         foreach ($storedPaths as $p) {
-            $raw = (string) Storage::disk($disk)->get($p);
+            $raw = $this->getDecryptedBytes($p, $disk);
             $im = @imagecreatefromstring($raw);
             if ($im !== false) {
                 $images[] = $im;
@@ -105,7 +257,6 @@ class MediaStorageService
             $copyFit($images[0], 20, 20, 620, 1310);
             $copyFit($images[1], 660, 20, 400, 1310);
         } else {
-            // 3 views of SAME complex garment: Primary Front (left 60%), Blouse/Vest (top-right), Pallu/Detail (bottom-right)
             $copyFit($images[0], 20, 20, 630, 1310);
             $copyFit($images[1], 670, 20, 390, 645);
             $copyFit($images[2], 670, 685, 390, 645);
@@ -127,12 +278,56 @@ class MediaStorageService
         }
 
         $compositePath = trim($directory, '/').'/composite-'.Str::ulid().'.jpg';
-        Storage::disk($disk)->put($compositePath, $jpegBytes);
+        $this->putEncryptedBytes($compositePath, $jpegBytes, $disk);
 
         return [
             'composite_path' => $compositePath,
             'stored_paths' => $storedPaths,
         ];
+    }
+
+    private function deriveMediaKey(): string
+    {
+        $appKey = (string) config('app.key', '');
+        if (str_starts_with($appKey, 'base64:')) {
+            $decoded = base64_decode(substr($appKey, 7), true);
+            $keyMaterial = $decoded !== false ? $decoded : $appKey;
+        } else {
+            $keyMaterial = $appKey;
+        }
+
+        return hash_hkdf('sha256', $keyMaterial, 32, 'curate-media-aes-256-gcm-v1');
+    }
+
+    private function detectMimeType(string $path, string $bytes): string
+    {
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $byExtension = match ($ext) {
+            'svg' => 'image/svg+xml',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            'gif' => 'image/gif',
+            'mp3' => 'audio/mpeg',
+            'wav' => 'audio/wav',
+            'ogg' => 'audio/ogg',
+            'm4a', 'mp4' => 'audio/mp4',
+            'webm' => 'audio/webm',
+            default => null,
+        };
+
+        if ($byExtension !== null) {
+            return $byExtension;
+        }
+
+        if (class_exists(finfo::class)) {
+            $detected = (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+            if (is_string($detected) && $detected !== '') {
+                return $detected;
+            }
+        }
+
+        return 'application/octet-stream';
     }
 
     private function normalizeJpegOrientationAndStripExif(string $realPath, string $bytes): string
@@ -191,12 +386,12 @@ class MediaStorageService
             }
 
             $marker = ord($bytes[$offset + 1]);
-            if ($marker === 0xDA) { // Start of Scan: copy remainder intact
+            if ($marker === 0xDA) {
                 $clean .= substr($bytes, $offset);
                 break;
             }
 
-            if ($marker === 0xD9) { // EOI
+            if ($marker === 0xD9) {
                 $clean .= "\xFF\xD9";
                 break;
             }
@@ -211,7 +406,6 @@ class MediaStorageService
                 break;
             }
 
-            // Drop APP1 (EXIF/XMP) and COM (0xFE) comments; retain APP0 (JFIF) and image frames
             if ($marker !== 0xE1 && $marker !== 0xFE) {
                 $clean .= substr($bytes, $offset, 2 + $segmentLen);
             }

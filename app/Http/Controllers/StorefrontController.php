@@ -29,7 +29,6 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StorefrontController extends Controller
 {
@@ -345,7 +344,7 @@ class StorefrontController extends Controller
         ]);
     }
 
-    public function photo(Shop $shop, Product $product)
+    public function photo(Shop $shop, Product $product, MediaStorageService $media)
     {
         $path = $product->effectivePhotoPath();
         if (! $path || ! Storage::disk('local')->exists($path)) {
@@ -366,8 +365,9 @@ SVG;
             ]);
         }
 
-        return Storage::disk('local')->response($path, null, [
-            'Cache-Control' => 'public, max-age=0, must-revalidate', 'X-Content-Type-Options' => 'nosniff',
+        return $media->streamDecryptedResponse($path, 'local', [
+            'Cache-Control' => 'public, max-age=0, must-revalidate',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -506,7 +506,7 @@ SVG;
         return response()->json($this->previewDetails($preview), 202)->header('Cache-Control', 'private, no-store');
     }
 
-    public function selfie(Request $request, Shop $shop): StreamedResponse
+    public function selfie(Request $request, Shop $shop, MediaStorageService $media): \Symfony\Component\HttpFoundation\Response
     {
         $visit = $this->requireVerifiedVisit($request, $shop);
         abort_unless(
@@ -516,7 +516,7 @@ SVG;
             404,
         );
 
-        return Storage::disk('local')->response($visit->session_selfie_path, null, [
+        return $media->streamDecryptedResponse($visit->session_selfie_path, 'local', [
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
             'Referrer-Policy' => 'no-referrer',
@@ -530,11 +530,11 @@ SVG;
         return response()->json($this->previewDetails($preview))->header('Cache-Control', 'private, no-store');
     }
 
-    public function image(Request $request, ShopPreview $preview): StreamedResponse
+    public function image(Request $request, ShopPreview $preview, MediaStorageService $media): \Symfony\Component\HttpFoundation\Response
     {
         $this->requireOwner($request, $preview);
 
-        return $this->sharedImage($preview);
+        return $this->sharedImage($preview, $media);
     }
 
     public function share(Request $request, ShopPreview $preview): JsonResponse
@@ -546,11 +546,11 @@ SVG;
             ->header('Cache-Control', 'private, no-store');
     }
 
-    public function sharedImage(ShopPreview $preview): StreamedResponse
+    public function sharedImage(ShopPreview $preview, MediaStorageService $media): \Symfony\Component\HttpFoundation\Response
     {
         abort_unless($preview->expires_at->isFuture() && $preview->status === GenerationStatus::Completed && $preview->result_path, 404);
 
-        return Storage::disk('local')->response($preview->result_path, null, [
+        return $media->streamDecryptedResponse($preview->result_path, 'local', [
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
             'Referrer-Policy' => 'no-referrer',

@@ -30,9 +30,11 @@ class ShopController extends Controller
     public function index(Request $request): Response|RedirectResponse
     {
         $shops = Shop::whereHas('members', fn ($query) => $query->whereKey($request->user()->id))
-            ->withCount('products')->orderBy('name')->get(['id', 'slug', 'name', 'brand_colour']);
+            ->withCount('products')
+            ->orderBy('name')
+            ->get(['id', 'slug', 'name', 'brand_colour', 'brand_tagline', 'industry_preset']);
 
-        if ($shops->count() === 1) {
+        if ($shops->count() === 1 && ! $request->boolean('manage')) {
             $shop = $shops->first();
 
             return redirect()->route(
@@ -41,19 +43,71 @@ class ShopController extends Controller
             );
         }
 
-        return Inertia::render('Shops/Index', ['shops' => $shops->map(fn (Shop $shop) => $shop->only('name', 'slug', 'brand_colour', 'products_count'))]);
+        return Inertia::render('Shops/Index', [
+            'shops' => $shops->map(fn (Shop $shop): array => $shop->only('name', 'slug', 'brand_colour', 'brand_tagline', 'industry_preset', 'products_count') + [
+                'resolved_tagline' => $shop->resolvedTagline(),
+                'storefront_url' => route('storefront.catalogue', $shop),
+                'owner_url' => $request->user()->can('manage', $shop)
+                    ? route('shops.owner', $shop)
+                    : route('shops.floor', $shop),
+            ]),
+            'industryPresets' => collect(Shop::INDUSTRY_PRESETS)
+                ->map(fn (array $preset, string $key): array => [
+                    'key' => $key,
+                    'label' => $preset['label'],
+                    'tagline' => $preset['tagline'],
+                    'brand_colour' => $preset['brand_colour'],
+                ])
+                ->values()
+                ->all(),
+        ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, MediaStorageService $media): RedirectResponse
     {
         $request->merge(['slug' => strtolower((string) $request->input('slug'))]);
         $data = $request->validate([
             ...$this->settingsRules(),
             'slug' => ['required', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/D', 'max:64', 'unique:shops,slug'],
+            'industry_preset' => ['sometimes', Rule::in(array_keys(Shop::INDUSTRY_PRESETS))],
+            'brand_tagline' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'seed_sample_catalogue' => ['sometimes', 'boolean'],
         ]);
-        $shop = DB::transaction(function () use ($data, $request): Shop {
-            $shop = Shop::create($data);
+
+        $presetKey = $data['industry_preset'] ?? 'ethnic_bridal';
+        $seedCatalogue = (bool) ($data['seed_sample_catalogue'] ?? false);
+
+        $shop = DB::transaction(function () use ($data, $presetKey, $seedCatalogue, $request, $media): Shop {
+            $shopPayload = [
+                'name' => $data['name'],
+                'slug' => $data['slug'],
+                'whatsapp_number' => $data['whatsapp_number'],
+                'brand_colour' => $data['brand_colour'],
+                'monthly_limit' => $data['monthly_limit'],
+                'industry_preset' => $presetKey,
+                'brand_tagline' => trim((string) ($data['brand_tagline'] ?? '')) ?: null,
+            ];
+
+            if (array_key_exists('industry_preset', $data) && isset(Shop::INDUSTRY_PRESETS[$presetKey])) {
+                $shopPayload['feature_flags_json'] = array_merge(
+                    Shop::DEFAULT_FEATURE_FLAGS,
+                    Shop::INDUSTRY_PRESETS[$presetKey]['feature_flags'],
+                );
+            }
+
+            if ($seedCatalogue) {
+                $vpaPrefix = preg_replace('/[^a-z0-9]/i', '', $data['slug']) ?: 'showroom';
+                $shopPayload['upi_id'] = "{$vpaPrefix}@upi";
+                $shopPayload['upi_payee_name'] = $data['name'];
+            }
+
+            $shop = Shop::create($shopPayload);
             $shop->members()->attach($request->user()->id, ['role' => 'owner']);
+
+            if ($seedCatalogue) {
+                $shop->increment('credit_balance', max(15, min(50, (int) $data['monthly_limit'])));
+                $this->seedStarterCatalogueForPitch($shop, $request->user(), $media);
+            }
 
             return $shop;
         });
@@ -237,7 +291,18 @@ class ShopController extends Controller
         return Inertia::render('Shops/OwnerDashboard', [
             'shop' => $shop->only('name', 'slug', 'whatsapp_number', 'upi_id', 'upi_payee_name', 'brand_colour', 'monthly_limit', 'credit_balance') + [
                 'feature_flags' => $shop->resolvedFeatureFlags(),
+                'brand_tagline' => $shop->brand_tagline,
+                'industry_preset' => $shop->industry_preset ?? 'ethnic_bridal',
             ],
+            'industryPresets' => collect(Shop::INDUSTRY_PRESETS)
+                ->map(fn (array $preset, string $key): array => [
+                    'key' => $key,
+                    'label' => $preset['label'],
+                    'tagline' => $preset['tagline'],
+                    'brand_colour' => $preset['brand_colour'],
+                ])
+                ->values()
+                ->all(),
             'storefrontUrl' => $storefrontUrl,
             'kpis' => [
                 'verified_visits' => $visits->count(),
@@ -321,6 +386,59 @@ class ShopController extends Controller
             'saved' => true,
             'upi_id' => $fresh->upi_id,
             'upi_payee_name' => $fresh->upi_payee_name ?: $fresh->name,
+            'feature_flags' => $fresh->resolvedFeatureFlags(),
+        ]);
+    }
+
+    /**
+     * Instantly rebrand the showroom for a prospective client during a live sales pitch.
+     */
+    public function updateBranding(Request $request, Shop $shop): JsonResponse
+    {
+        $this->authorize('manage', $shop);
+
+        $data = $request->validate([
+            'name' => ['sometimes', 'string', 'min:2', 'max:120'],
+            'brand_colour' => ['sometimes', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'brand_tagline' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'whatsapp_number' => ['sometimes', 'nullable', 'string', 'regex:/^\+?[0-9]{10,15}$/'],
+            'industry_preset' => ['sometimes', Rule::in(array_keys(Shop::INDUSTRY_PRESETS))],
+            'apply_preset_defaults' => ['sometimes', 'boolean'],
+        ], [
+            'brand_colour.regex' => 'Use a hex colour such as #8B1E3F.',
+            'whatsapp_number.regex' => 'Enter a valid WhatsApp number with country code (10–15 digits).',
+        ]);
+
+        $updates = [];
+        foreach (['name', 'brand_colour', 'industry_preset'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $updates[$field] = trim((string) $data[$field]);
+            }
+        }
+        foreach (['brand_tagline', 'whatsapp_number'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $updates[$field] = trim((string) ($data[$field] ?? '')) ?: null;
+            }
+        }
+
+        if (($data['apply_preset_defaults'] ?? false) && isset($data['industry_preset'])) {
+            $preset = Shop::INDUSTRY_PRESETS[$data['industry_preset']];
+            $updates['brand_colour'] = $data['brand_colour'] ?? $preset['brand_colour'];
+            $updates['brand_tagline'] = array_key_exists('brand_tagline', $data) && $data['brand_tagline'] ? $data['brand_tagline'] : null;
+            $updates['feature_flags_json'] = array_merge($shop->resolvedFeatureFlags(), $preset['feature_flags']);
+        }
+
+        $shop->update($updates);
+        $fresh = $shop->fresh();
+
+        return response()->json([
+            'saved' => true,
+            'name' => $fresh->name,
+            'brand_colour' => $fresh->brand_colour,
+            'brand_tagline' => $fresh->brand_tagline,
+            'resolved_tagline' => $fresh->resolvedTagline(),
+            'whatsapp_number' => $fresh->whatsapp_number,
+            'industry_preset' => $fresh->industry_preset,
             'feature_flags' => $fresh->resolvedFeatureFlags(),
         ]);
     }
@@ -617,5 +735,53 @@ class ShopController extends Controller
             'brand_colour' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/D'],
             'monthly_limit' => ['required', 'integer', 'between:0,100000'],
         ];
+    }
+
+    private function seedStarterCatalogueForPitch(Shop $targetShop, User $owner, MediaStorageService $media): void
+    {
+        $sourceShop = $owner->shops()->whereKeyNot($targetShop->id)->orderBy('id')->first()
+            ?? Shop::defaultPublicShowroom();
+
+        if (! $sourceShop || $sourceShop->id === $targetShop->id) {
+            return;
+        }
+
+        $sourceProducts = $sourceShop->products()
+            ->where('available', true)
+            ->orderBy('id')
+            ->limit(6)
+            ->get();
+
+        foreach ($sourceProducts as $idx => $item) {
+            $clonedPhotoPath = null;
+            if ($item->photo_path) {
+                try {
+                    $bytes = $media->getDecryptedBytes($item->photo_path);
+                    $ext = pathinfo($item->photo_path, PATHINFO_EXTENSION) ?: 'png';
+                    $clonedPhotoPath = 'catalogues/'.$targetShop->id.'/'.Str::ulid().'.'.$ext;
+                    $media->putEncryptedBytes($clonedPhotoPath, $bytes);
+                } catch (\Throwable) {
+                    $clonedPhotoPath = null;
+                }
+            }
+
+            $prefix = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $targetShop->slug) ?: 'DEMO', 0, 3));
+            $targetShop->products()->create([
+                'code' => sprintf('%s-%03d', $prefix, $idx + 101),
+                'name' => $item->name,
+                'category' => $item->category,
+                'audience' => $item->audience,
+                'garment_type' => $item->garment_type,
+                'colour' => $item->colour,
+                'details' => $item->details,
+                'rack' => $item->rack ?: ('Rack A-'.($idx + 1)),
+                'price_inr' => $item->price_inr,
+                'stock_qty' => max(3, (int) $item->stock_qty),
+                'low_stock_threshold' => max(1, (int) $item->low_stock_threshold),
+                'photo_path' => $clonedPhotoPath,
+                'photo_source' => $clonedPhotoPath ? 'owner' : 'none',
+                'available' => true,
+            ]);
+        }
     }
 }

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'default_showroom_slug' => env('CURATE_DEFAULT_SHOWROOM_SLUG'),
     'storefront_origin' => env('CURATE_STOREFRONT_ORIGIN'),
     'otp_driver' => env('CURATE_OTP_DRIVER', 'demo'), // demo | whatsapp_cloud | twilio | msg91 | log
     'otp_resend_cooldown_seconds' => (int) env('CURATE_OTP_RESEND_COOLDOWN', 45),

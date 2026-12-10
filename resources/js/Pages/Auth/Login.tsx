@@ -1,9 +1,12 @@
-import { Link, useForm } from '@inertiajs/react';
+import { Link, useForm, usePage } from '@inertiajs/react';
 import { Sparkles } from 'lucide-react';
 import type { FormEvent } from 'react';
 import AppShell from '@/components/AppShell';
+import type { SharedPageProps } from '@/types/curate';
 
 export default function Login({ forShops = false }: { forShops?: boolean }) {
+    const { defaultShowroom } = usePage<SharedPageProps>().props;
+    const showroomHref = defaultShowroom?.slug ? `/s/${defaultShowroom.slug}` : '/';
     const form = useForm({
         email: '',
         password: '',
@@ -97,7 +100,7 @@ export default function Login({ forShops = false }: { forShops?: boolean }) {
 
                 <p className="mt-5 text-center text-xs text-[#6B6168]">
                     Browsing as a customer?{' '}
-                    <a href="/s/kashi-zari" className="font-semibold text-[#8B1E3F] hover:underline">
+                    <a href={showroomHref} className="font-semibold text-[#8B1E3F] hover:underline">
                         Enter Showroom Catalogue →
                     </a>
                 </p>

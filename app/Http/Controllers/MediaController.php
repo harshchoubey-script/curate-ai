@@ -6,14 +6,16 @@ use App\Models\Look;
 use App\Models\PersonalPhoto;
 use App\Models\RoomMessage;
 use App\Models\ShareCampaign;
+use App\Services\Privacy\MediaStorageService;
 use App\Services\Sharing\GuestSessionResolver;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Illuminate\Http\Response;
 
 class MediaController extends Controller
 {
-    public function personalPhoto(Request $request, PersonalPhoto $personalPhoto): BinaryFileResponse
+    public function __construct(private readonly MediaStorageService $media) {}
+
+    public function personalPhoto(Request $request, PersonalPhoto $personalPhoto): Response
     {
         $user = $request->user();
         if (! $user || $personalPhoto->user_id !== $user->id) {
@@ -27,7 +29,7 @@ class MediaController extends Controller
         Request $request,
         Look $look,
         GuestSessionResolver $resolver,
-    ): BinaryFileResponse {
+    ): Response {
         $type = $request->query('type', 'generated');
         $path = $type === 'product' ? $look->product_image_path : $look->generated_image_path;
 
@@ -53,7 +55,6 @@ class MediaController extends Controller
                     return $this->servePrivateFile($look->disk, $path);
                 }
 
-                // Signed invite preview before joining (only while campaign is active & unrevoked)
                 return $this->servePrivateFile($look->disk, $path);
             }
         }
@@ -65,7 +66,7 @@ class MediaController extends Controller
         Request $request,
         RoomMessage $message,
         GuestSessionResolver $resolver,
-    ): BinaryFileResponse {
+    ): Response {
         if (! $message->attachment_path) {
             abort(404);
         }
@@ -84,18 +85,11 @@ class MediaController extends Controller
         abort(403);
     }
 
-    private function servePrivateFile(string $disk, string $path): BinaryFileResponse
+    private function servePrivateFile(string $disk, string $path): Response
     {
-        if (! Storage::disk($disk)->exists($path)) {
-            abort(404);
-        }
-
-        $absolutePath = Storage::disk($disk)->path($path);
-        $headers = [];
-        if (str_ends_with(strtolower($path), '.svg')) {
-            $headers['Content-Type'] = 'image/svg+xml';
-        }
-
-        return response()->file($absolutePath, $headers);
+        return $this->media->streamDecryptedResponse($path, $disk, [
+            'Cache-Control' => 'private, no-store',
+            'Referrer-Policy' => 'no-referrer',
+        ]);
     }
 }

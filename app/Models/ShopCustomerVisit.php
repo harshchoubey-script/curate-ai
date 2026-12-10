@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\GracefulEncryptedString;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
@@ -36,6 +37,8 @@ class ShopCustomerVisit extends Model
     protected function casts(): array
     {
         return [
+            'phone' => GracefulEncryptedString::class,
+            'name' => GracefulEncryptedString::class,
             'otp_expires_at' => 'datetime',
             'otp_last_sent_at' => 'datetime',
             'verified_at' => 'datetime',

@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { Store } from 'lucide-react';
+import { Lock, Store } from 'lucide-react';
 import type { CSSProperties, PropsWithChildren, ReactNode } from 'react';
 import { brandText, type ShopBrand, type ShopPage } from '@/lib/showroom';
 
@@ -65,7 +65,14 @@ export function StorefrontLayout({
                 <div>
                     <a href={'/s/' + shop.slug} className="store-brand text-base sm:text-xl">
                         <span className="store-monogram shadow-sm">{shop.name.trim().charAt(0)}</span>
-                        <span className="truncate">{shop.name}</span>
+                        <span className="flex min-w-0 flex-col leading-tight">
+                            <span className="truncate">{shop.name}</span>
+                            {shop.brand_tagline && (
+                                <span className="hidden truncate text-[11px] font-medium opacity-70 sm:block">
+                                    {shop.brand_tagline}
+                                </span>
+                            )}
+                        </span>
                     </a>
                     {action ??
                         (!hideDefaultNav ? (
@@ -78,6 +85,12 @@ export function StorefrontLayout({
             <main className="storefront-content">{children}</main>
             <footer className="storefront-footer flex flex-wrap items-center justify-between gap-2 pb-24 sm:pb-8">
                 <span>Smart Showroom powered by Curate AI</span>
+                <span
+                    className="nm-card-sm inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold text-emerald-800"
+                    title="Your photos, try-on looks, chats and phone number are encrypted with AES-256 and never shown to floor staff."
+                >
+                    <Lock size={11} /> AES-256 Encrypted · Private
+                </span>
                 <a href="/login" className="font-semibold text-[#8B1E3F] hover:underline">
                     Admin / Staff Login
                 </a>

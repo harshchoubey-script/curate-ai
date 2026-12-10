@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\GracefulEncryptedString;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,6 +26,8 @@ class ShopPurchaseConfirmation extends Model
     protected function casts(): array
     {
         return [
+            'upi_txn_ref' => GracefulEncryptedString::class,
+            'notes' => GracefulEncryptedString::class,
             'quantity' => 'integer',
             'unit_price_inr' => 'integer',
         ];

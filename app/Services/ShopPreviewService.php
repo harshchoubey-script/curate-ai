@@ -44,9 +44,7 @@ class ShopPreviewService
                 $photoPath = $this->media->storePrivateImage($photo, $directory);
             } elseif ($reuseSelfieStoragePath && $disk->exists($reuseSelfieStoragePath)) {
                 $photoPath = $directory.'/photo.'.(pathinfo($reuseSelfieStoragePath, PATHINFO_EXTENSION) ?: 'jpg');
-                if (! $disk->copy($reuseSelfieStoragePath, $photoPath)) {
-                    throw new RuntimeException('Unable to copy your saved session photo.');
-                }
+                $this->media->putEncryptedBytes($photoPath, $this->media->getDecryptedBytes($reuseSelfieStoragePath));
             } else {
                 throw ValidationException::withMessages(['photo' => 'Upload your photo or select your saved session selfie first.']);
             }
@@ -74,9 +72,10 @@ class ShopPreviewService
                 }
 
                 $garmentPath = $directory.'/garment.'.(pathinfo($sourceGarment, PATHINFO_EXTENSION) ?: 'jpg');
-                if (! $disk->exists($photoPath) || ! $disk->copy($sourceGarment, $garmentPath)) {
+                if (! $disk->exists($photoPath)) {
                     throw new RuntimeException('Unable to save the preview inputs.');
                 }
+                $this->media->putEncryptedBytes($garmentPath, $this->media->getDecryptedBytes($sourceGarment));
 
                 $lockedShop->decrement('credit_balance');
 
@@ -127,21 +126,30 @@ class ShopPreviewService
 
         $disk = Storage::disk('local');
         $angleCount = is_array($preview->product->extra_photos_json) ? count($preview->product->extra_photos_json) : 1;
-        $result = $factory->showroomTryOn()->generateLook(
-            $disk->path($preview->photo_path),
-            $disk->path($preview->garment_path),
-            [
-                'category' => $preview->product->category,
-                'audience' => $preview->product->audience ?? 'female',
-                'garment_type' => $preview->product->garment_type ?? $preview->product->category,
-                'multi_angle_composite' => $angleCount > 1,
-                'title' => $preview->product->name,
-            ],
-        );
-        $path = 'shop-results/'.$preview->public_id.'/'.Str::ulid().'.'.$result->extension;
-        if (! $disk->put($path, $result->imageBytes)) {
-            throw new RuntimeException('Unable to store the generated preview.');
+        $tempPerson = null;
+        $tempGarment = null;
+
+        try {
+            $tempPerson = $this->media->materializeDecryptedTempFile($preview->photo_path);
+            $tempGarment = $this->media->materializeDecryptedTempFile($preview->garment_path);
+            $result = $factory->showroomTryOn()->generateLook(
+                $tempPerson,
+                $tempGarment,
+                [
+                    'category' => $preview->product->category,
+                    'audience' => $preview->product->audience ?? 'female',
+                    'garment_type' => $preview->product->garment_type ?? $preview->product->category,
+                    'multi_angle_composite' => $angleCount > 1,
+                    'title' => $preview->product->name,
+                ],
+            );
+        } finally {
+            $this->media->secureDeleteTempFile($tempPerson);
+            $this->media->secureDeleteTempFile($tempGarment);
         }
+
+        $path = 'shop-results/'.$preview->public_id.'/'.Str::ulid().'.'.$result->extension;
+        $this->media->putEncryptedBytes($path, $result->imageBytes);
 
         try {
             $saved = ShopPreview::whereKey($id)->where('credit_reserved', true)

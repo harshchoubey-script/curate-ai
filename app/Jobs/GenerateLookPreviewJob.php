@@ -7,6 +7,7 @@ use App\Events\LookGenerationUpdated;
 use App\Models\Look;
 use App\Models\ShopPreview;
 use App\Services\AI\AiProviderFactory;
+use App\Services\Privacy\MediaStorageService;
 use App\Services\ShopPreviewService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -64,15 +65,20 @@ class GenerateLookPreviewJob implements ShouldQueue
         $refinement = (string) ($meta['refinement_instruction'] ?? '');
         $baseRelPath = $meta['refinement_base_image_path'] ?? null;
 
-        $personPath = ($refinement !== '' && is_string($baseRelPath) && Storage::disk($disk)->exists($baseRelPath))
-            ? Storage::disk($disk)->path($baseRelPath)
-            : Storage::disk($look->personalPhoto->disk)->path($look->personalPhoto->path);
-        $productPath = Storage::disk($disk)->path($look->product_image_path);
+        $media = app(MediaStorageService::class);
+        $useRefinementBase = $refinement !== '' && is_string($baseRelPath) && Storage::disk($disk)->exists($baseRelPath);
+        $personTempPath = null;
+        $productTempPath = null;
 
         try {
+            $personTempPath = $useRefinementBase
+                ? $media->materializeDecryptedTempFile($baseRelPath, $disk)
+                : $media->materializeDecryptedTempFile($look->personalPhoto->path, $look->personalPhoto->disk);
+            $productTempPath = $media->materializeDecryptedTempFile($look->product_image_path, $disk);
+
             $result = $aiFactory->tryOn()->generateLook(
-                $personPath,
-                $productPath,
+                $personTempPath,
+                $productTempPath,
                 [
                     'category' => $look->category,
                     'title' => $look->title,
@@ -81,7 +87,7 @@ class GenerateLookPreviewJob implements ShouldQueue
             );
 
             $generatedPath = "looks/generated/{$look->user_id}/".Str::ulid().'.'.$result->extension;
-            Storage::disk($disk)->put($generatedPath, $result->imageBytes);
+            $media->putEncryptedBytes($generatedPath, $result->imageBytes, $disk);
 
             $look->update([
                 'generated_image_path' => $generatedPath,
@@ -99,6 +105,8 @@ class GenerateLookPreviewJob implements ShouldQueue
             ]);
             throw $e;
         } finally {
+            $media->secureDeleteTempFile($personTempPath);
+            $media->secureDeleteTempFile($productTempPath);
             event(new LookGenerationUpdated($look->fresh()));
         }
     }

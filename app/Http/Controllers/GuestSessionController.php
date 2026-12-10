@@ -283,7 +283,7 @@ class GuestSessionController extends Controller
             'body' => ['nullable', 'string', 'max:2000'],
             'look_id' => ['nullable', 'string'],
             'vote_value' => ['nullable', 'in:love,like,maybe,no'],
-            'audio' => ['nullable', 'file', 'max:10240'],
+            'audio' => ['nullable', 'file', 'extensions:webm,ogg,mp3,wav,m4a,mp4,aac', 'max:10240'],
             'audio_duration_seconds' => ['nullable', 'integer', 'min:1', 'max:300'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
         ]);

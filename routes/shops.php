@@ -16,6 +16,7 @@ Route::middleware('auth')->prefix('shops')->name('shops.')->scopeBindings()->gro
     Route::get('/{shop}/owner', [ShopController::class, 'ownerDashboard'])->name('owner');
     Route::get('/{shop}/owner/ai-insights', [ShopController::class, 'aiInventoryInsights'])->name('owner.ai-insights');
     Route::patch('/{shop}/admin/controls', [ShopController::class, 'updateAdminControls'])->name('admin.controls');
+    Route::patch('/{shop}/admin/branding', [ShopController::class, 'updateBranding'])->name('admin.branding');
     Route::post('/{shop}/admin/stock', [ShopController::class, 'quickCreateStockItem'])->name('admin.stock.store');
     Route::patch('/{shop}/admin/stock/{product}', [ShopController::class, 'updateStockItem'])->name('admin.stock.update');
     Route::patch('/{shop}/admin/payments/{confirmation}', [ShopController::class, 'verifyUpiPayment'])->whereNumber('confirmation')->withoutScopedBindings()->name('admin.payments.verify');

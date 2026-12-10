@@ -22,9 +22,9 @@ Route::post('/locale', [LocaleController::class, 'update'])->name('locale.update
 
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AuthController::class, 'login'])->name('login.store');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login.store');
     Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
-    Route::post('/register', [AuthController::class, 'register'])->name('register.store');
+    Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:6,1')->name('register.store');
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])
@@ -60,11 +60,11 @@ Route::middleware('auth')->group(function () {
 
 // Zero-install browser guest experience
 Route::get('/invite/{token}', [GuestSessionController::class, 'showInvite'])->name('invite.show');
-Route::post('/invite/{token}/join', [GuestSessionController::class, 'join'])->name('invite.join');
+Route::post('/invite/{token}/join', [GuestSessionController::class, 'join'])->middleware('throttle:20,1')->name('invite.join');
 Route::get('/g/{campaign}', [GuestSessionController::class, 'showRoom'])->name('guest.room');
 Route::get('/g/{campaign}/poll', [GuestSessionController::class, 'poll'])->name('guest.poll');
-Route::post('/g/{campaign}/messages', [GuestSessionController::class, 'sendMessage'])->name('guest.messages.store');
-Route::post('/g/{campaign}/messages/{message}/react', [GuestSessionController::class, 'toggleReaction'])->name('guest.messages.react');
+Route::post('/g/{campaign}/messages', [GuestSessionController::class, 'sendMessage'])->middleware('throttle:60,1')->name('guest.messages.store');
+Route::post('/g/{campaign}/messages/{message}/react', [GuestSessionController::class, 'toggleReaction'])->middleware('throttle:120,1')->name('guest.messages.react');
 
 // Signed private media delivery
 Route::middleware('signed')->group(function () {
