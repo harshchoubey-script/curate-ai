@@ -339,8 +339,7 @@ export default function SmartShowroomWizard({
         }
     };
 
-    const handleGenerateSmartTryOn = async (e: FormEvent) => {
-        e.preventDefault();
+    const triggerSmartTryOn = async () => {
         setGenError('');
         setBuyResultMsg('');
         setShareMsg('');
@@ -419,6 +418,11 @@ export default function SmartShowroomWizard({
         } finally {
             setGenerating(false);
         }
+    };
+
+    const handleGenerateSmartTryOn = (e: FormEvent) => {
+        e.preventDefault();
+        void triggerSmartTryOn();
     };
 
     const shareBatchWithFamily = async (roomType: 'group' | 'direct') => {
@@ -1083,7 +1087,25 @@ export default function SmartShowroomWizard({
                                 userPhotoUrl={activeUserPhotoUrl}
                                 productPhotoUrl={generatedItems[0].product.photo_url}
                             />
-                        ) : null
+                        ) : (
+                            <div className="nm-card-sm flex aspect-[4/3] flex-col items-center justify-center gap-3 bg-[#161013] p-6 text-center text-white">
+                                <p className="text-sm font-bold">
+                                    {generatedItems[0].preview.status === 'failed'
+                                        ? 'Image generation could not complete — your credit was refunded.'
+                                        : 'Preparing your encrypted virtual try-on look…'}
+                                </p>
+                                {generatedItems[0].preview.status === 'failed' && (
+                                    <button
+                                        type="button"
+                                        disabled={generating}
+                                        onClick={() => void triggerSmartTryOn()}
+                                        className="rounded-full bg-[#8B1E3F] px-5 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                                    >
+                                        {generating ? 'Retrying…' : 'Retry Image Generation'}
+                                    </button>
+                                )}
+                            </div>
+                        )
                     ) : (
                         <div className={`grid gap-4 ${generatedItems.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
                             {generatedItems.map((item, idx) => (
@@ -1106,8 +1128,22 @@ export default function SmartShowroomWizard({
                                             sourceUrl={item.product.photo_url}
                                         />
                                     ) : (
-                                        <div className="flex aspect-[3/4] items-center justify-center rounded-xl bg-[#161013] text-xs text-white/80">
-                                            {item.preview.status === 'failed' ? 'Generation failed' : 'Generating…'}
+                                        <div className="flex aspect-[3/4] flex-col items-center justify-center gap-2 rounded-xl bg-[#161013] p-3 text-center text-xs text-white/80">
+                                            <span>
+                                                {item.preview.status === 'failed'
+                                                    ? 'Generation failed — credit refunded'
+                                                    : 'Generating…'}
+                                            </span>
+                                            {item.preview.status === 'failed' && (
+                                                <button
+                                                    type="button"
+                                                    disabled={generating}
+                                                    onClick={() => void triggerSmartTryOn()}
+                                                    className="rounded-full bg-[#8B1E3F] px-3.5 py-1 text-[11px] font-bold text-white"
+                                                >
+                                                    Retry
+                                                </button>
+                                            )}
                                         </div>
                                     )}
                                     <p className="truncate text-xs font-bold text-[#141115]">{item.product.name}</p>

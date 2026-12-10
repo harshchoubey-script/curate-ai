@@ -3,7 +3,35 @@ import json
 import os
 import shutil
 import sys
+import urllib.request
 from gradio_client import Client, handle_file
+
+
+def extract_image_ref(item):
+    if isinstance(item, dict):
+        return item.get("path") or item.get("url") or extract_image_ref(item.get("image"))
+    if isinstance(item, (list, tuple)) and item:
+        return extract_image_ref(item[0])
+    if isinstance(item, str) and item.strip():
+        return item.strip()
+    return None
+
+
+def materialize_result(result, output_path: str, space: str) -> None:
+    ref = extract_image_ref(result)
+    if not ref:
+        raise RuntimeError(f"Space {space} did not return a local output image.")
+
+    if os.path.exists(ref):
+        shutil.copyfile(ref, output_path)
+        return
+
+    if ref.startswith("http://") or ref.startswith("https://"):
+        urllib.request.urlretrieve(ref, output_path)
+        if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+            return
+
+    raise RuntimeError(f"Space {space} output path was not accessible: {ref}")
 
 
 def run_space(space: str, person_path: str, product_path: str, garment_desc: str, hf_token: str | None):
@@ -54,14 +82,7 @@ def main() -> int:
             with contextlib.redirect_stdout(sys.stderr):
                 result = run_space(space, person_path, product_path, garment_desc, hf_token)
 
-            generated_file = result[0] if isinstance(result, (list, tuple)) else result
-            if isinstance(generated_file, dict):
-                generated_file = generated_file.get("path") or generated_file.get("url")
-
-            if not generated_file or not os.path.exists(generated_file):
-                raise RuntimeError(f"Space {space} did not return a local output image.")
-
-            shutil.copyfile(generated_file, output_path)
+            materialize_result(result, output_path, space)
             print(json.dumps({"ok": True, "space": space, "output": output_path}))
             return 0
         except Exception as exc:

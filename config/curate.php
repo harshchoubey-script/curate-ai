@@ -18,6 +18,8 @@ return [
     'tryon' => [
         'showroom_driver' => env('CURATE_SHOWROOM_TRYON_DRIVER'),
         'driver' => env('CURATE_TRYON_DRIVER', 'auto'), // auto | openai | gemini | fashn | hf_idm_vton | weshop_vton | mock
+        'provider_failover' => (bool) env('CURATE_AI_FAILOVER', true),
+        'allow_illustrative_fallback' => (bool) env('CURATE_TRYON_ALLOW_FALLBACK', true),
         'openai_api_key' => env('OPENAI_API_KEY'),
         'openai_image_model' => env('OPENAI_IMAGE_MODEL', 'gpt-image-2.5-sunburst'),
         'gemini_api_key' => env('GEMINI_API_KEY'),

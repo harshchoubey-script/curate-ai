@@ -132,6 +132,7 @@ class OwnerInventoryInsightService
     ): array {
         $driver = (string) config('curate.convo.driver', 'auto');
         $openaiKey = (string) config('curate.convo.openai_api_key');
+        $geminiKey = (string) config('curate.convo.gemini_api_key');
 
         $metricsSummary = json_encode([
             'shop' => $shopName,
@@ -162,6 +163,34 @@ class OwnerInventoryInsightService
                 ]);
                 if ($res->successful()) {
                     $decoded = json_decode((string) $res->json('choices.0.message.content', ''), true);
+                    if (is_array($decoded) && ! empty($decoded['headline']) && is_array($decoded['bullets'] ?? null)) {
+                        return [
+                            'headline' => (string) $decoded['headline'],
+                            'bullets' => array_values(array_map('strval', array_slice($decoded['bullets'], 0, 4))),
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
+        if ($driver !== 'mock' && $geminiKey !== '') {
+            try {
+                $model = (string) config('curate.convo.gemini_text_model', 'gemini-3.5-flash-lite');
+                $res = Http::timeout(15)->post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$geminiKey}",
+                    [
+                        'contents' => [[
+                            'parts' => [[
+                                'text' => 'Retail inventory & buying analyst. Return JSON only with keys "headline" (1 short sentence) and "bullets" (3 concise action bullets): '.(string) $metricsSummary,
+                            ]],
+                        ]],
+                        'generationConfig' => ['responseMimeType' => 'application/json', 'maxOutputTokens' => 260],
+                    ],
+                );
+                if ($res->successful()) {
+                    $decoded = json_decode((string) $res->json('candidates.0.content.parts.0.text', ''), true);
                     if (is_array($decoded) && ! empty($decoded['headline']) && is_array($decoded['bullets'] ?? null)) {
                         return [
                             'headline' => (string) $decoded['headline'],
