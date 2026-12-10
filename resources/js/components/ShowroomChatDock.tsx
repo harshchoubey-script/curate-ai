@@ -18,6 +18,14 @@ import {
     X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+    GraphicalComparisonCards,
+    GraphicalVerdictChart,
+    type ComparisonPollSummary,
+    type RoomVoteBreakdown,
+    type VoteKey,
+    type VoterDetailEntry,
+} from '@/components/GraphicalVoteBoard';
 import VoiceRecorder from '@/components/VoiceRecorder';
 import { initEcho } from '@/lib/echo';
 import { displayPrice, shopRequest, type ShopBrand } from '@/lib/showroom';
@@ -67,6 +75,7 @@ export interface CircleMessageItem {
     audio_locale?: string | null;
     vote_value: string | null;
     reactions: Record<string, number>;
+    reaction_voters?: Record<string, string[]>;
     comparison_items?: CircleComparisonOption[];
     comparison_votes?: Record<string, string[]>;
     created_at: string | null;
@@ -87,6 +96,7 @@ export interface CircleRoomItem {
     name: string;
     invite_url: string;
     participants: string[];
+    vote_breakdown?: RoomVoteBreakdown;
     messages: CircleMessageItem[];
 }
 
@@ -97,7 +107,10 @@ export interface CircleSummaryItem {
     room_name: string;
     summary_text: string;
     explicit_votes: { love?: number; like?: number; maybe?: number; no?: number } | null;
-    inferred_sentiment: { overall_sentiment?: string } | null;
+    voters_by_vote?: Record<string, string[]> | null;
+    voter_details?: VoterDetailEntry[];
+    comparison_polls?: ComparisonPollSummary[];
+    inferred_sentiment: { overall_sentiment?: string; positive?: number; mixed_or_suggestions?: number; negative?: number } | null;
     highlights: string[];
     message_count: number;
     created_at: string | null;
@@ -110,6 +123,7 @@ export interface CircleStatePayload {
 
 export interface ShowroomVisitChatContext {
     customer_code: string;
+    name?: string | null;
     liked_codes: string[];
     cart_codes: string[];
     messages?: FloorMessageItem[];
@@ -274,6 +288,35 @@ export default function ShowroomChatDock({
     }
 
     const activeRoom = rooms.find((r) => r.id === selectedRoomId) ?? rooms[0] ?? null;
+    const viewerName = visit.name?.trim() || visit.customer_code;
+
+    const sendCircleQuickVote = async (voteValue: VoteKey) => {
+        if (!activeRoom) return;
+        setCircleSending(true);
+        setCircleError('');
+        try {
+            const res = await shopRequest<CircleStatePayload>(
+                `/s/${shop.slug}/circle/rooms/${activeRoom.id}/messages`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        vote_value: voteValue,
+                        body: circleInput.trim() || null,
+                        product_code: currentProduct?.code ?? null,
+                        preview_id: currentPreviewId ?? null,
+                    }),
+                },
+            );
+            setRooms(res.rooms);
+            setSummaries(res.summaries);
+            setCircleInput('');
+        } catch (ex) {
+            setCircleError((ex as Error).message);
+        } finally {
+            setCircleSending(false);
+        }
+    };
 
     const sendCircleVoice = async (blob: Blob, durationSeconds: number) => {
         if (!activeRoom) return;
@@ -807,40 +850,13 @@ export default function ShowroomChatDock({
                                 )}
 
                                 {msg.comparison_items && msg.comparison_items.length > 0 && (
-                                    <div className="mt-2 grid grid-cols-2 gap-2 rounded-xl bg-[#FAF7F2] p-2 text-[#141115]">
-                                        {msg.comparison_items.map((opt, idx) => {
-                                            const voters = (msg.comparison_votes?.[String(idx)] ?? []) as string[];
-                                            return (
-                                                <div
-                                                    key={`${opt.code}-${idx}`}
-                                                    className="overflow-hidden rounded-xl border border-[#E7DED1] bg-white p-1.5"
-                                                >
-                                                    <div className="flex items-center justify-between text-[10px] font-bold text-[#8B1E3F]">
-                                                        <span>{opt.label}</span>
-                                                        <span>{voters.length} vote(s)</span>
-                                                    </div>
-                                                    {opt.image_url && (
-                                                        <img
-                                                            src={opt.image_url}
-                                                            alt={opt.name}
-                                                            className="my-1 h-24 w-full rounded-lg bg-[#161013] object-contain"
-                                                        />
-                                                    )}
-                                                    <p className="truncate text-[10px] font-bold">{opt.name}</p>
-                                                    <p className="text-[10px] text-[#6B6168]">
-                                                        {displayPrice(opt.price_inr)}
-                                                    </p>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => void voteComparisonOption(msg.id, idx)}
-                                                        className="mt-1 w-full rounded-full bg-[#141115] py-1 text-[10px] font-semibold text-white hover:bg-[#8B1E3F]"
-                                                    >
-                                                        Vote {opt.label}
-                                                    </button>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
+                                    <GraphicalComparisonCards
+                                        options={msg.comparison_items}
+                                        votesMap={msg.comparison_votes}
+                                        currentViewerName={viewerName}
+                                        onVoteOption={(idx) => void voteComparisonOption(msg.id, idx)}
+                                        compact
+                                    />
                                 )}
 
                                 {msg.preview_image_url && (
@@ -876,10 +892,16 @@ export default function ShowroomChatDock({
                                 <div className="mt-1.5 flex flex-wrap items-center gap-1">
                                     {QUICK_EMOJIS.map((em) => {
                                         const count = msg.reactions?.[em] ?? 0;
+                                        const reactors = msg.reaction_voters?.[em] ?? [];
                                         return (
                                             <button
                                                 key={em}
                                                 type="button"
+                                                title={
+                                                    reactors.length > 0
+                                                        ? `${em} by ${reactors.join(', ')}`
+                                                        : `React with ${em}`
+                                                }
                                                 onClick={() => void handleReact(msg.id, em)}
                                                 className={`rounded-full px-1.5 py-0.5 text-[10px] transition ${
                                                     msg.sender_type === 'customer'
@@ -888,6 +910,12 @@ export default function ShowroomChatDock({
                                                 }`}
                                             >
                                                 {em} {count > 0 ? count : ''}
+                                                {reactors.length > 0 && (
+                                                    <span className="ml-1 text-[9px] opacity-80">
+                                                        ({reactors.slice(0, 2).join(', ')}
+                                                        {reactors.length > 2 ? ` +${reactors.length - 2}` : ''})
+                                                    </span>
+                                                )}
                                             </button>
                                         );
                                     })}
@@ -897,26 +925,61 @@ export default function ShowroomChatDock({
                     ))
                 )}
 
-                {/* Latest AI Summary Card */}
+                {/* Live Graphical Room Vote Tally (Instant Real-Time Scoreboard) */}
+                {activeRoom?.vote_breakdown &&
+                    ((activeRoom.vote_breakdown.total_explicit_votes ?? 0) > 0 ||
+                        (activeRoom.vote_breakdown.total_comparison_votes ?? 0) > 0) && (
+                        <GraphicalVerdictChart
+                            title={`Live Votes in ${activeRoom.name}`}
+                            explicitVotes={activeRoom.vote_breakdown.explicit_votes}
+                            votersByVote={activeRoom.vote_breakdown.voters_by_vote}
+                            comparisonPolls={activeRoom.vote_breakdown.comparison_polls}
+                            currentViewerName={viewerName}
+                            compact
+                        />
+                    )}
+
+                {/* Latest AI Summary Card with Graphical Vote & Voter Breakdown */}
                 {summaries.length > 0 && (
-                    <div className="rounded-2xl border border-[#D4AF37]/45 bg-[#FFFDF7] p-3 text-xs shadow-2xs">
-                        <div className="mb-1 flex items-center justify-between">
+                    <div className="space-y-2 rounded-2xl border border-[#D4AF37]/45 bg-[#FFFDF7] p-3 text-xs shadow-2xs">
+                        <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1 font-bold text-[#8B1E3F]">
                                 <Sparkles className="h-3.5 w-3.5" /> AI Summary · {summaries[0].room_name}
                             </span>
-                            {summaries[0].inferred_sentiment?.overall_sentiment && (
-                                <span className="rounded-full bg-[#F5EBD6] px-2 py-0.5 text-[10px] font-bold uppercase text-[#6F5010]">
-                                    {summaries[0].inferred_sentiment.overall_sentiment}
-                                </span>
-                            )}
+                            <button
+                                type="button"
+                                disabled={summarizing}
+                                onClick={() =>
+                                    void handleSummarize(
+                                        summaries[0].scope_type === 'single_room'
+                                            ? (summaries[0].room_id ?? activeRoom?.id)
+                                            : undefined,
+                                    )
+                                }
+                                className="inline-flex items-center gap-1 rounded-full bg-[#F5EBD6] px-2 py-0.5 text-[10px] font-bold text-[#6F5010] hover:bg-[#EAD8B1]"
+                            >
+                                <RefreshCw className="h-2.5 w-2.5" /> Refresh
+                            </button>
                         </div>
                         <p className="leading-relaxed text-[#24201F]">{summaries[0].summary_text}</p>
-                        {summaries[0].explicit_votes && (
-                            <p className="mt-1.5 text-[10px] font-semibold text-[#6B6168]">
-                                Votes: ❤️ {summaries[0].explicit_votes.love ?? 0} · 👍{' '}
-                                {summaries[0].explicit_votes.like ?? 0} · 🤔 {summaries[0].explicit_votes.maybe ?? 0} · 👎{' '}
-                                {summaries[0].explicit_votes.no ?? 0}
-                            </p>
+
+                        <GraphicalVerdictChart
+                            title="Summary Votes & Who Voted"
+                            explicitVotes={summaries[0].explicit_votes}
+                            votersByVote={summaries[0].voters_by_vote}
+                            comparisonPolls={summaries[0].comparison_polls}
+                            currentViewerName={viewerName}
+                        />
+
+                        {summaries[0].highlights && summaries[0].highlights.length > 0 && (
+                            <div className="space-y-1 rounded-xl border border-[#EFE5D2] bg-white p-2 text-[11px] text-[#3F383C]">
+                                <p className="text-[10px] font-bold uppercase text-[#8B1E3F]">Key Highlights</p>
+                                {summaries[0].highlights.slice(0, 4).map((hl, idx) => (
+                                    <p key={idx} className="leading-snug">
+                                        • {hl}
+                                    </p>
+                                ))}
+                            </div>
                         )}
                     </div>
                 )}
@@ -1048,6 +1111,30 @@ export default function ShowroomChatDock({
             </div>
 
             <div className="space-y-1.5 border-t border-[#E7DED1] bg-white p-2.5">
+                {/* 1-Tap Quick Vote Strip (Included in Live Vote Chart & AI Summary) */}
+                {activeRoom && (
+                    <div className="flex flex-wrap items-center gap-1">
+                        <span className="mr-0.5 text-[10px] font-bold text-[#6B6168]">Your Vote:</span>
+                        {(
+                            [
+                                { key: 'love' as const, label: '❤️ Love' },
+                                { key: 'like' as const, label: '👍 Like' },
+                                { key: 'maybe' as const, label: '🤔 Maybe' },
+                                { key: 'no' as const, label: '👎 Pass' },
+                            ]
+                        ).map((v) => (
+                            <button
+                                key={v.key}
+                                type="button"
+                                disabled={circleSending}
+                                onClick={() => void sendCircleQuickVote(v.key)}
+                                className="rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-0.5 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F] hover:bg-[#FDF7F8] disabled:opacity-50"
+                            >
+                                {v.label}
+                            </button>
+                        ))}
+                    </div>
+                )}
                 <div className="flex flex-wrap items-center gap-1.5">
                     <select
                         value={voiceLocale}

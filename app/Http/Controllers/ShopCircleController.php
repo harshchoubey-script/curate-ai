@@ -7,7 +7,6 @@ use App\Events\ShopCircleUpdated;
 use App\Models\Shop;
 use App\Models\ShopCircleMessage;
 use App\Models\ShopCircleRoom;
-use App\Models\ShopCircleSummary;
 use App\Models\ShopCustomerVisit;
 use App\Models\ShopPreview;
 use App\Services\AI\AiProviderFactory;
@@ -67,7 +66,8 @@ class ShopCircleController extends Controller
         abort_unless($room->shop_customer_visit_id === $visit->id && $room->shop_id === $shop->id, 404);
 
         $data = $request->validate([
-            'body' => ['required_without:audio', 'nullable', 'string', 'max:800'],
+            'body' => ['required_without_all:audio,vote_value', 'nullable', 'string', 'max:800'],
+            'vote_value' => ['nullable', 'in:love,like,maybe,no'],
             'product_code' => ['nullable', 'string', 'max:64'],
             'preview_id' => ['nullable', 'string', 'max:32'],
             'audio' => ['nullable', 'file', 'max:15360'],
@@ -94,7 +94,9 @@ class ShopCircleController extends Controller
         $audioPayload = $this->handleAudioUpload($request, $room, $data['audio_locale'] ?? 'en', $data['duration_seconds'] ?? null, $media, $aiFactory);
         $body = trim((string) ($data['body'] ?? ''));
         if ($body === '') {
-            $body = $audioPayload['translated_text'] ?: $audioPayload['transcript'] ?: 'Voice note';
+            $body = $audioPayload['translated_text']
+                ?: $audioPayload['transcript']
+                ?: (! empty($data['vote_value']) ? $this->defaultVoteBody($data['vote_value'], $product?->name) : 'Voice note');
         }
 
         $room->messages()->create([
@@ -103,8 +105,13 @@ class ShopCircleController extends Controller
             'product_id' => $product?->id,
             'preview_public_id' => $previewPublicId,
             'body' => $body,
+            'vote_value' => $data['vote_value'] ?? null,
             ...$audioPayload,
         ]);
+
+        if (! empty($data['vote_value'])) {
+            $this->circle->syncExistingSummariesAfterVote($visit, $room, $aiFactory);
+        }
 
         $visit->update(['last_active_at' => now()]);
         ShopCircleUpdated::forRoom($room, 'message');
@@ -190,13 +197,22 @@ class ShopCircleController extends Controller
         return response()->json($this->circle->serializeCircleState($shop, $visit), 201);
     }
 
-    public function voteComparison(Request $request, Shop $shop, ShopCircleMessage $message): JsonResponse
-    {
+    public function voteComparison(
+        Request $request,
+        Shop $shop,
+        ShopCircleMessage $message,
+        AiProviderFactory $aiFactory,
+    ): JsonResponse {
         $visit = $this->requireVerifiedVisit($request, $shop);
         $room = $message->room;
         abort_unless($room && $room->shop_customer_visit_id === $visit->id, 404);
 
-        $this->applyComparisonVote($message, (int) $request->validate(['option_index' => ['required', 'integer', 'min:0', 'max:3']])['option_index'], $visit->name ?: $visit->customer_code);
+        $this->applyComparisonVote(
+            $message,
+            (int) $request->validate(['option_index' => ['required', 'integer', 'min:0', 'max:3']])['option_index'],
+            $visit->name ?: $visit->customer_code,
+        );
+        $this->circle->syncExistingSummariesAfterVote($visit, $room, $aiFactory);
         ShopCircleUpdated::forRoom($room, 'vote');
 
         return response()->json($this->circle->serializeCircleState($shop, $visit));
@@ -221,10 +237,7 @@ class ShopCircleController extends Controller
             'emoji' => ['required', 'in:❤️,👍,🤔,👎,✨'],
         ]);
 
-        $reactions = $message->reactions_json ?? [];
-        $emoji = $data['emoji'];
-        $reactions[$emoji] = ((int) ($reactions[$emoji] ?? 0)) + 1;
-        $message->update(['reactions_json' => $reactions]);
+        $this->applyEmojiReaction($message, $data['emoji'], $visit->name ?: $visit->customer_code);
         ShopCircleUpdated::forRoom($room, 'reaction');
 
         return response()->json($this->circle->serializeCircleState($shop, $visit));
@@ -240,61 +253,17 @@ class ShopCircleController extends Controller
             'locale' => ['nullable', 'in:en,hi'],
         ]);
 
-        $roomsQuery = $visit->circleRooms();
         $targetRoom = null;
-        $scopeType = 'all_rooms';
-
         if (! empty($data['room_id'])) {
-            $targetRoom = (clone $roomsQuery)->where('public_id', $data['room_id'])->firstOrFail();
-            $rooms = collect([$targetRoom]);
-            $scopeType = 'single_room';
-        } else {
-            $rooms = $roomsQuery->get();
+            $targetRoom = $visit->circleRooms()->where('public_id', $data['room_id'])->firstOrFail();
         }
 
-        $roomIds = $rooms->pluck('id')->all();
-
-        $messages = ShopCircleMessage::query()
-            ->with(['room', 'product'])
-            ->whereIn('shop_circle_room_id', $roomIds)
-            ->where('sender_type', 'guest')
-            ->orderBy('id')
-            ->get();
-
-        $payload = $messages->map(fn (ShopCircleMessage $msg): array => [
-            'room_name' => $msg->room?->name,
-            'sender_name' => $msg->sender_name,
-            'look_title' => $msg->product ? "{$msg->product->code} · {$msg->product->name}" : null,
-            'message_type' => $msg->audio_path ? 'voice' : ($msg->vote_value ? 'vote' : 'text'),
-            'body' => $msg->body,
-            'transcript' => $msg->transcript,
-            'translated_text' => $msg->translated_text,
-            'vote_value' => $msg->vote_value,
-            'reactions' => $msg->reactions_json ?? [],
-        ])->values()->all();
-
-        $result = $aiFactory->summarizer()->summarize(
-            $payload,
-            $scopeType,
+        $this->circle->createSummaryForScope(
+            $visit,
+            $aiFactory,
+            $targetRoom,
             $data['locale'] ?? 'en',
         );
-
-        $structured = $result->structuredPayload;
-        $highlights = array_values(array_filter(array_merge(
-            (array) ($structured['positives'] ?? []),
-            (array) ($structured['concerns_and_disagreements'] ?? []),
-        )));
-
-        ShopCircleSummary::create([
-            'shop_customer_visit_id' => $visit->id,
-            'shop_circle_room_id' => $targetRoom?->id,
-            'scope_type' => $scopeType,
-            'summary_text' => $result->summaryText,
-            'explicit_votes_json' => $structured['explicit_votes'] ?? null,
-            'inferred_sentiment_json' => $structured['inferred_sentiment'] ?? null,
-            'highlights_json' => $highlights,
-            'message_count' => $messages->count(),
-        ]);
 
         return response()->json($this->circle->serializeCircleState($shop, $visit));
     }
@@ -335,7 +304,7 @@ class ShopCircleController extends Controller
 
         $data = $request->validate([
             'sender_name' => ['required', 'string', 'max:80'],
-            'body' => ['required_without:audio', 'nullable', 'string', 'max:800'],
+            'body' => ['required_without_all:audio,vote_value', 'nullable', 'string', 'max:800'],
             'vote_value' => ['nullable', 'in:love,like,maybe,no'],
             'audio' => ['nullable', 'file', 'max:15360'],
             'duration_seconds' => ['nullable', 'integer', 'min:1', 'max:300'],
@@ -345,7 +314,9 @@ class ShopCircleController extends Controller
         $audioPayload = $this->handleAudioUpload($request, $room, $data['audio_locale'] ?? 'hi', $data['duration_seconds'] ?? null, $media, $aiFactory);
         $body = trim((string) ($data['body'] ?? ''));
         if ($body === '') {
-            $body = $audioPayload['translated_text'] ?: $audioPayload['transcript'] ?: 'Voice note';
+            $body = $audioPayload['translated_text']
+                ?: $audioPayload['transcript']
+                ?: (! empty($data['vote_value']) ? $this->defaultVoteBody($data['vote_value']) : 'Voice note');
         }
 
         $room->messages()->create([
@@ -356,6 +327,10 @@ class ShopCircleController extends Controller
             ...$audioPayload,
         ]);
 
+        if (! empty($data['vote_value'])) {
+            $this->circle->syncExistingSummariesAfterVote($room->visit, $room, $aiFactory);
+        }
+
         $room->visit->update(['last_active_at' => now()]);
         ShopCircleUpdated::forRoom($room, 'message');
 
@@ -364,8 +339,12 @@ class ShopCircleController extends Controller
         ], 201);
     }
 
-    public function guestVoteComparison(Request $request, string $token, ShopCircleMessage $message): JsonResponse
-    {
+    public function guestVoteComparison(
+        Request $request,
+        string $token,
+        ShopCircleMessage $message,
+        AiProviderFactory $aiFactory,
+    ): JsonResponse {
         $room = ShopCircleRoom::where('invite_token', $token)
             ->with(['shop', 'visit'])
             ->firstOrFail();
@@ -377,6 +356,7 @@ class ShopCircleController extends Controller
         ]);
 
         $this->applyComparisonVote($message, (int) $data['option_index'], trim($data['sender_name']));
+        $this->circle->syncExistingSummariesAfterVote($room->visit, $room, $aiFactory);
         ShopCircleUpdated::forRoom($room, 'vote');
 
         return response()->json([
@@ -401,17 +381,43 @@ class ShopCircleController extends Controller
 
         $data = $request->validate([
             'emoji' => ['required', 'in:❤️,👍,🤔,👎,✨'],
+            'sender_name' => ['nullable', 'string', 'max:80'],
         ]);
 
-        $reactions = $message->reactions_json ?? [];
-        $emoji = $data['emoji'];
-        $reactions[$emoji] = ((int) ($reactions[$emoji] ?? 0)) + 1;
-        $message->update(['reactions_json' => $reactions]);
+        $reactor = trim((string) ($data['sender_name'] ?? '')) ?: 'Guest';
+        $this->applyEmojiReaction($message, $data['emoji'], $reactor);
         ShopCircleUpdated::forRoom($room, 'reaction');
 
         return response()->json([
             'room' => $this->circle->serializeGuestRoom($room->fresh(['shop', 'visit'])),
         ]);
+    }
+
+    private function defaultVoteBody(string $voteValue, ?string $productName = null): string
+    {
+        $label = match ($voteValue) {
+            'love' => '❤️ Loved this look!',
+            'like' => '👍 Looks good!',
+            'maybe' => '🤔 Maybe — try another shade or option.',
+            'no' => '👎 Pass on this one.',
+            default => 'Cast a vote.',
+        };
+
+        return $productName ? "{$label} ({$productName})" : $label;
+    }
+
+    private function applyEmojiReaction(ShopCircleMessage $message, string $emoji, string $reactorName): void
+    {
+        $reactions = is_array($message->reactions_json) ? $message->reactions_json : [];
+        $reactions[$emoji] = ((int) ($reactions[$emoji] ?? 0)) + 1;
+        $votersMap = is_array($reactions['_voters'] ?? null) ? $reactions['_voters'] : [];
+        $list = is_array($votersMap[$emoji] ?? null) ? $votersMap[$emoji] : [];
+        if (! in_array($reactorName, $list, true)) {
+            $list[] = $reactorName;
+        }
+        $votersMap[$emoji] = $list;
+        $reactions['_voters'] = $votersMap;
+        $message->update(['reactions_json' => $reactions]);
     }
 
     /**

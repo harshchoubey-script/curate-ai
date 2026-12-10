@@ -61,7 +61,6 @@ class OpinionSummaryService
             ->with(['senderParticipant', 'senderUser', 'room', 'look'])
             ->where('share_campaign_id', $campaign->id)
             ->whereIn('share_room_id', $roomIds)
-            ->where('sender_type', 'guest')
             ->orderBy('created_at');
 
         $participantPublicIds = [];
@@ -73,28 +72,65 @@ class OpinionSummaryService
 
             $participantIds = $participants->pluck('id')->all();
             $participantPublicIds = $participants->pluck('public_id')->all();
-            $messagesQuery->whereIn('sender_participant_id', $participantIds);
+            $messagesQuery->where('sender_type', 'guest')->whereIn('sender_participant_id', $participantIds);
+        } else {
+            $messagesQuery->where(function ($q): void {
+                $q->where('sender_type', 'guest')
+                    ->orWhere(function ($sub): void {
+                        $sub->where('sender_type', 'customer')->whereNotNull('vote_value');
+                    });
+            });
         }
 
         $messages = $messagesQuery->get();
 
-        $payload = $messages->map(fn (RoomMessage $msg): array => [
-            'room_name' => $msg->room?->name,
-            'sender_name' => $msg->senderParticipant?->customerDisplayName() ?? 'Guest',
-            'look_title' => $msg->look?->title,
-            'message_type' => $msg->message_type->value,
-            'body' => $msg->body,
-            'transcript' => $msg->transcript,
-            'translated_text' => $msg->translated_text,
-            'vote_value' => $msg->vote_value,
-            'reactions' => $msg->reactions_json ?? [],
-        ])->all();
+        $votersByVote = ['love' => [], 'like' => [], 'maybe' => [], 'no' => []];
+        $voterDetails = [];
+        $deterministicVotes = ['love' => 0, 'like' => 0, 'maybe' => 0, 'no' => 0];
+
+        $payload = $messages->map(function (RoomMessage $msg) use ($customer, &$votersByVote, &$voterDetails, &$deterministicVotes): array {
+            $senderName = $msg->sender_type === 'customer'
+                ? ($msg->senderUser?->name ?? $customer->name ?? 'You')
+                : ($msg->senderParticipant?->customerDisplayName() ?? 'Guest');
+
+            if ($msg->vote_value && array_key_exists($msg->vote_value, $deterministicVotes)) {
+                $deterministicVotes[$msg->vote_value]++;
+                if (! in_array($senderName, $votersByVote[$msg->vote_value], true)) {
+                    $votersByVote[$msg->vote_value][] = $senderName;
+                }
+                $voterDetails[] = [
+                    'voter' => $senderName,
+                    'sender_type' => $msg->sender_type,
+                    'vote' => $msg->vote_value,
+                    'look_title' => $msg->look?->title,
+                    'room_name' => $msg->room?->name,
+                ];
+            }
+
+            return [
+                'room_name' => $msg->room?->name,
+                'sender_name' => $senderName,
+                'look_title' => $msg->look?->title,
+                'message_type' => $msg->message_type->value,
+                'body' => $msg->body,
+                'transcript' => $msg->transcript,
+                'translated_text' => $msg->translated_text,
+                'vote_value' => $msg->vote_value,
+                'reactions' => $msg->reactions_json ?? [],
+            ];
+        })->all();
 
         $result = $this->aiFactory->summarizer()->summarize(
             $payload,
             $scope->value,
             $locale,
         );
+
+        $structuredPayload = array_merge($result->structuredPayload, [
+            'explicit_votes' => $deterministicVotes,
+            'voters_by_vote' => $votersByVote,
+            'voter_details' => $voterDetails,
+        ]);
 
         $summary = AiSummary::create([
             'share_campaign_id' => $campaign->id,
@@ -104,7 +140,7 @@ class OpinionSummaryService
             'included_participant_ids' => $participantPublicIds,
             'locale' => $locale,
             'summary_text' => $result->summaryText,
-            'structured_payload' => $result->structuredPayload,
+            'structured_payload' => $structuredPayload,
             'provider' => $result->provider,
             'owner_only' => true,
         ]);

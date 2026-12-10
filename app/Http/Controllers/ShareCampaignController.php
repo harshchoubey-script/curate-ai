@@ -479,6 +479,8 @@ class ShareCampaignController extends Controller
 
         $validated = $request->validate([
             'room_id' => ['required', 'string'],
+            'message_type' => ['nullable', 'in:text,image,vote'],
+            'vote_value' => ['nullable', 'in:love,like,maybe,no'],
             'body' => ['nullable', 'string', 'max:2000'],
             'look_id' => ['nullable', 'string'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
@@ -494,13 +496,19 @@ class ShareCampaignController extends Controller
         }
 
         $attachmentPath = null;
-        $messageType = MessageType::Text;
+        $messageType = ! empty($validated['vote_value']) || ($validated['message_type'] ?? null) === 'vote'
+            ? MessageType::Vote
+            : MessageType::Text;
         if (! empty($validated['image'])) {
             $attachmentPath = $storage->storePrivateImage(
                 $validated['image'],
                 "room-media/{$campaign->id}/{$room->id}",
             );
             $messageType = MessageType::Image;
+        }
+
+        if ($messageType === MessageType::Vote && empty($validated['vote_value'])) {
+            return back()->withErrors(['vote_value' => 'Please select a vote option.']);
         }
 
         if ($messageType === MessageType::Text && trim((string) ($validated['body'] ?? '')) === '') {
@@ -515,6 +523,7 @@ class ShareCampaignController extends Controller
             'look_id' => $lookId,
             'message_type' => $messageType,
             'body' => $validated['body'] ?? null,
+            'vote_value' => $validated['vote_value'] ?? null,
             'attachment_disk' => $attachmentPath ? 'local' : null,
             'attachment_path' => $attachmentPath,
             'transcription_status' => 'none',

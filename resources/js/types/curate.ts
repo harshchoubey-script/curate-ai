@@ -136,6 +136,14 @@ export interface AiSummaryItem {
     structured_payload: {
         participant_count?: number;
         explicit_votes?: Record<string, number>;
+        voters_by_vote?: Record<string, string[]>;
+        voter_details?: Array<{
+            voter: string;
+            sender_type?: string;
+            vote: string;
+            look_title?: string | null;
+            room_name?: string | null;
+        }>;
         inferred_sentiment?: Record<string, number>;
         positives?: string[];
         concerns_and_disagreements?: string[];

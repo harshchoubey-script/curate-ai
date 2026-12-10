@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { Lock, Send, ShoppingBag, Sparkles, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { GraphicalComparisonCards, GraphicalVerdictChart, type VoteKey } from '@/components/GraphicalVoteBoard';
 import { StorefrontLayout } from '@/components/ShowroomLayout';
 import { ZoomableImageFrame } from '@/components/TryOnComparisonPanel';
 import VoiceRecorder from '@/components/VoiceRecorder';
@@ -125,7 +126,7 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
 
     const send = async (e: FormEvent) => {
         e.preventDefault();
-        if (!guestName.trim() || !body.trim()) return;
+        if (!guestName.trim() || (!body.trim() && !vote)) return;
         setSending(true);
         setError('');
         try {
@@ -139,7 +140,7 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sender_name: guestName.trim(),
-                    body: body.trim(),
+                    body: body.trim() || null,
                     vote_value: vote || null,
                 }),
             });
@@ -153,12 +154,48 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
         }
     };
 
+    const castQuickVote = async (voteValue: VoteKey) => {
+        if (!guestName.trim()) {
+            setVote(voteValue);
+            setError('Enter your name below first so everyone sees your vote!');
+            return;
+        }
+        if (body.trim()) {
+            setVote((v) => (v === voteValue ? '' : voteValue));
+            return;
+        }
+        setSending(true);
+        setError('');
+        try {
+            window.localStorage.setItem(`curate_circle_name_${token}`, guestName.trim());
+        } catch {
+            // Ignore storage error
+        }
+        try {
+            const res = await shopRequest<{ room: Props['room'] }>(`/circle/${token}/messages`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sender_name: guestName.trim(),
+                    body: null,
+                    vote_value: voteValue,
+                }),
+            });
+            setRoom(res.room);
+            setVote('');
+        } catch (ex) {
+            setError((ex as Error).message);
+        } finally {
+            setSending(false);
+        }
+    };
+
     const react = async (messageId: number, emoji: string) => {
         try {
             const res = await shopRequest<{ room: Props['room'] }>(`/circle/${token}/messages/${messageId}/react`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ emoji }),
+                body: JSON.stringify({ emoji, sender_name: guestName.trim() || undefined }),
             });
             setRoom(res.room);
         } catch {
@@ -242,45 +279,12 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                                     )}
 
                                     {msg.comparison_items && msg.comparison_items.length > 0 && (
-                                        <div className="mt-2 grid grid-cols-2 gap-2.5 rounded-2xl bg-[#FAF7F2] p-2.5 text-[#141115]">
-                                            {msg.comparison_items.map((opt, idx) => {
-                                                const voters = (msg.comparison_votes?.[String(idx)] ?? []) as string[];
-                                                return (
-                                                    <div
-                                                        key={`${opt.code}-${idx}`}
-                                                        className="rounded-xl border border-[#E7DED1] bg-white p-2"
-                                                    >
-                                                        <div className="flex items-center justify-between text-[10px] font-bold text-[#8B1E3F]">
-                                                            <span>{opt.label}</span>
-                                                            <span>{voters.length} vote(s)</span>
-                                                        </div>
-                                                        {opt.image_url && (
-                                                            <img
-                                                                src={opt.image_url}
-                                                                alt={opt.name}
-                                                                className="my-1.5 h-32 w-full rounded-lg bg-[#161013] object-contain"
-                                                            />
-                                                        )}
-                                                        <p className="truncate text-[11px] font-bold">{opt.name}</p>
-                                                        <p className="text-[10px] text-[#6B6168]">
-                                                            {displayPrice(opt.price_inr)}
-                                                        </p>
-                                                        {voters.length > 0 && (
-                                                            <p className="mt-0.5 truncate text-[10px] text-emerald-800">
-                                                                Picked by: {voters.join(', ')}
-                                                            </p>
-                                                        )}
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => void voteOption(msg.id, idx)}
-                                                            className="mt-1.5 w-full rounded-full bg-[#8B1E3F] py-1 text-[10px] font-bold text-white hover:bg-[#6B132E]"
-                                                        >
-                                                            Vote {opt.label}
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
+                                        <GraphicalComparisonCards
+                                            options={msg.comparison_items}
+                                            votesMap={msg.comparison_votes}
+                                            currentViewerName={guestName.trim() || null}
+                                            onVoteOption={(idx) => void voteOption(msg.id, idx)}
+                                        />
                                     )}
 
                                     {msg.preview_image_url && (
@@ -322,10 +326,16 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                                     <div className="mt-1.5 flex flex-wrap gap-1">
                                         {QUICK_EMOJIS.map((em) => {
                                             const c = msg.reactions?.[em] ?? 0;
+                                            const reactors = msg.reaction_voters?.[em] ?? [];
                                             return (
                                                 <button
                                                     key={em}
                                                     type="button"
+                                                    title={
+                                                        reactors.length > 0
+                                                            ? `${em} by ${reactors.join(', ')}`
+                                                            : `React with ${em}`
+                                                    }
                                                     onClick={() => void react(msg.id, em)}
                                                     className={`rounded-full px-1.5 py-0.5 text-[10px] ${
                                                         msg.sender_type === 'customer'
@@ -334,6 +344,12 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                                                     }`}
                                                 >
                                                     {em} {c > 0 ? c : ''}
+                                                    {reactors.length > 0 && (
+                                                        <span className="ml-1 text-[9px] opacity-80">
+                                                            ({reactors.slice(0, 2).join(', ')}
+                                                            {reactors.length > 2 ? ` +${reactors.length - 2}` : ''})
+                                                        </span>
+                                                    )}
                                                 </button>
                                             );
                                         })}
@@ -342,6 +358,18 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                             </div>
                         ))
                     )}
+
+                    {room.vote_breakdown &&
+                        ((room.vote_breakdown.total_explicit_votes ?? 0) > 0 ||
+                            (room.vote_breakdown.total_comparison_votes ?? 0) > 0) && (
+                            <GraphicalVerdictChart
+                                title={`Live Votes in ${room.name}`}
+                                explicitVotes={room.vote_breakdown.explicit_votes}
+                                votersByVote={room.vote_breakdown.voters_by_vote}
+                                comparisonPolls={room.vote_breakdown.comparison_polls}
+                                currentViewerName={guestName.trim() || null}
+                            />
+                        )}
                 </div>
 
                 <form onSubmit={send} className="space-y-2.5 border-t border-[#E7DED1] bg-white p-4">
@@ -359,11 +387,12 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                                 <button
                                     key={opt.value}
                                     type="button"
-                                    onClick={() => setVote((v) => (v === opt.value ? '' : opt.value))}
+                                    disabled={sending}
+                                    onClick={() => void castQuickVote(opt.value)}
                                     className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                                         vote === opt.value
                                             ? 'bg-[#8B1E3F] text-white'
-                                            : 'border border-[#DFD4C5] bg-[#FAF7F2] text-[#4F474C]'
+                                            : 'border border-[#DFD4C5] bg-[#FAF7F2] text-[#4F474C] hover:border-[#8B1E3F]'
                                     }`}
                                 >
                                     {opt.label}
@@ -397,15 +426,14 @@ export default function CircleGuest({ shop, room: initialRoom, token }: Props) {
                     <div className="flex items-center gap-2">
                         <input
                             type="text"
-                            required
                             value={body}
                             onChange={(e) => setBody(e.target.value)}
-                            placeholder="Share your honest opinion..."
+                            placeholder="Share your honest opinion (or tap a vote button above)..."
                             className="flex-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-4 py-2 text-xs focus:border-[#8B1E3F] focus:outline-none"
                         />
                         <button
                             type="submit"
-                            disabled={sending || !guestName.trim() || !body.trim()}
+                            disabled={sending || !guestName.trim() || (!body.trim() && !vote)}
                             className="inline-flex items-center gap-1 rounded-full bg-[#8B1E3F] px-5 py-2 text-xs font-bold text-white hover:bg-[#6B132E] disabled:opacity-50"
                         >
                             <Send size={14} /> Send

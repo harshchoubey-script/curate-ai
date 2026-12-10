@@ -19,6 +19,7 @@ import {
 import { useState, type FormEvent } from 'react';
 import AppShell from '@/components/AppShell';
 import ChatBubble from '@/components/ChatBubble';
+import { GraphicalVerdictChart, type VoteKey } from '@/components/GraphicalVoteBoard';
 import ImageLightbox, { type LightboxItem } from '@/components/ImageLightbox';
 import { useTranslations } from '@/i18n/translations';
 import type {
@@ -66,7 +67,7 @@ export default function SharesShow({
     campaign: CampaignDetail;
     availableLooks?: AvailableLookOption[];
 }) {
-    const { flash, locale } = usePage<SharedPageProps>().props;
+    const { auth, flash, locale } = usePage<SharedPageProps>().props;
     const t = useTranslations(locale);
 
     const [activeRoomId, setActiveRoomId] = useState<string>(campaign.rooms[0]?.id || '');
@@ -126,6 +127,41 @@ export default function SharesShow({
         setCopied(true);
         window.setTimeout(() => setCopied(false), 2000);
     };
+
+    const sendCustomerVote = (voteValue: VoteKey) => {
+        if (!activeRoom) {
+            return;
+        }
+        router.post(
+            `/shares/${campaign.id}/messages`,
+            {
+                room_id: activeRoom.id,
+                message_type: 'vote',
+                vote_value: voteValue,
+                look_id: campaign.looks[0]?.id || null,
+            },
+            { preserveScroll: true },
+        );
+    };
+
+    const computeMessagesVoteBreakdown = (msgs: ShareRoomItem['messages']) => {
+        const counts: Record<string, number> = { love: 0, like: 0, maybe: 0, no: 0 };
+        const votersByVote: Record<string, string[]> = { love: [], like: [], maybe: [], no: [] };
+        for (const m of msgs) {
+            if (m.vote_value && m.vote_value in counts) {
+                counts[m.vote_value] += 1;
+                if (!votersByVote[m.vote_value].includes(m.sender_name)) {
+                    votersByVote[m.vote_value].push(m.sender_name);
+                }
+            }
+        }
+        const total = counts.love + counts.like + counts.maybe + counts.no;
+        return { counts, votersByVote, total };
+    };
+
+    const activeRoomVotes = activeRoom ? computeMessagesVoteBreakdown(activeRoom.messages) : null;
+    const allRoomsMessages = campaign.rooms.flatMap((r) => r.messages);
+    const campaignFallbackVotes = computeMessagesVoteBreakdown(allRoomsMessages);
 
     const sendCustomerMsg = (e: FormEvent) => {
         e.preventDefault();
@@ -695,32 +731,62 @@ export default function SharesShow({
                                         No messages yet. Copy the invite link above and share it with guests!
                                     </p>
                                 ) : (
-                                    activeRoom.messages.map((msg) => (
-                                        <ChatBubble key={msg.id} message={msg} isSelf={msg.sender_type === 'customer'} />
-                                    ))
+                                    <>
+                                        {activeRoomVotes && activeRoomVotes.total > 0 && (
+                                            <GraphicalVerdictChart
+                                                title={`Live Votes in ${activeRoom.name}`}
+                                                explicitVotes={activeRoomVotes.counts}
+                                                votersByVote={activeRoomVotes.votersByVote}
+                                                currentViewerName={auth.user?.name ?? null}
+                                                compact
+                                            />
+                                        )}
+                                        {activeRoom.messages.map((msg) => (
+                                            <ChatBubble key={msg.id} message={msg} isSelf={msg.sender_type === 'customer'} />
+                                        ))}
+                                    </>
                                 )}
                             </div>
 
                             {activeRoom && (
-                                <form
-                                    onSubmit={sendCustomerMsg}
-                                    className="flex items-center gap-2 border-t border-[#E7DED1] bg-white p-3"
-                                >
-                                    <input
-                                        type="text"
-                                        placeholder={`Message ${activeRoom.name}...`}
-                                        value={msgForm.data.body}
-                                        onChange={(e) => msgForm.setData('body', e.target.value)}
-                                        className="flex-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-4 py-2 text-sm focus:border-[#8B1E3F] focus:outline-none"
-                                    />
-                                    <button
-                                        type="submit"
-                                        className="inline-flex items-center gap-1.5 rounded-full bg-[#8B1E3F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6B132E]"
-                                    >
-                                        <Send className="h-3.5 w-3.5" />
-                                        {t('send')}
-                                    </button>
-                                </form>
+                                <div className="border-t border-[#E7DED1] bg-white p-3">
+                                    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[11px] font-bold text-[#6B6168]">Cast Your Vote:</span>
+                                        {(
+                                            [
+                                                { key: 'love' as const, label: '❤️ Love' },
+                                                { key: 'like' as const, label: '👍 Good' },
+                                                { key: 'maybe' as const, label: '🤔 Shade?' },
+                                                { key: 'no' as const, label: '👎 Skip' },
+                                            ]
+                                        ).map((opt) => (
+                                            <button
+                                                key={opt.key}
+                                                type="button"
+                                                onClick={() => sendCustomerVote(opt.key)}
+                                                className="rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-2.5 py-0.5 text-[11px] font-semibold text-[#141115] hover:border-[#8B1E3F] hover:bg-[#FDF7F8]"
+                                            >
+                                                {opt.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <form onSubmit={sendCustomerMsg} className="flex items-center gap-2">
+                                        <input
+                                            type="text"
+                                            placeholder={`Message ${activeRoom.name}...`}
+                                            value={msgForm.data.body}
+                                            onChange={(e) => msgForm.setData('body', e.target.value)}
+                                            className="flex-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-4 py-2 text-sm focus:border-[#8B1E3F] focus:outline-none"
+                                        />
+                                        <button
+                                            type="submit"
+                                            className="inline-flex items-center gap-1.5 rounded-full bg-[#8B1E3F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6B132E]"
+                                        >
+                                            <Send className="h-3.5 w-3.5" />
+                                            {t('send')}
+                                        </button>
+                                    </form>
+                                </div>
                             )}
                         </div>
                     ) : (
@@ -862,15 +928,17 @@ export default function SharesShow({
                                                 {sum.summary_text}
                                             </p>
 
-                                            <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                                            <div className="mt-3 space-y-2.5">
                                                 {sum.structured_payload.explicit_votes && (
-                                                    <div className="rounded-xl bg-[#FAF7F2] p-2.5 text-xs text-[#5B5258]">
-                                                        <strong>Votes:</strong> Love{' '}
-                                                        {sum.structured_payload.explicit_votes.love ?? 0} • Like{' '}
-                                                        {sum.structured_payload.explicit_votes.like ?? 0} • Maybe{' '}
-                                                        {sum.structured_payload.explicit_votes.maybe ?? 0} • Skip{' '}
-                                                        {sum.structured_payload.explicit_votes.no ?? 0}
-                                                    </div>
+                                                    <GraphicalVerdictChart
+                                                        title="Votes & Who Voted in This Summary"
+                                                        explicitVotes={sum.structured_payload.explicit_votes}
+                                                        votersByVote={
+                                                            sum.structured_payload.voters_by_vote ??
+                                                            campaignFallbackVotes.votersByVote
+                                                        }
+                                                        currentViewerName={auth.user?.name ?? null}
+                                                    />
                                                 )}
                                                 {sum.structured_payload.suggested_next_step && (
                                                     <div className="rounded-xl bg-emerald-50 p-2.5 text-xs text-emerald-950">

@@ -2,6 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 import { Heart, ThumbsUp, HelpCircle, XCircle, Send, ImagePlus, ShieldCheck, Globe, Maximize2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import ChatBubble from '@/components/ChatBubble';
+import { GraphicalVerdictChart } from '@/components/GraphicalVoteBoard';
 import ImageLightbox, { type LightboxItem } from '@/components/ImageLightbox';
 import VoiceRecorder from '@/components/VoiceRecorder';
 import { useTranslations } from '@/i18n/translations';
@@ -143,6 +144,17 @@ export default function GuestRoom({ campaign, participant, room }: GuestRoomProp
 
     const activeLook = looks.find((l) => l.id === selectedLookId) || looks[0];
     const activeLookIndex = Math.max(0, looks.findIndex((l) => l.id === activeLook?.id));
+    const roomVoteCounts: Record<string, number> = { love: 0, like: 0, maybe: 0, no: 0 };
+    const roomVotersByVote: Record<string, string[]> = { love: [], like: [], maybe: [], no: [] };
+    for (const m of messages) {
+        if (m.vote_value && m.vote_value in roomVoteCounts) {
+            roomVoteCounts[m.vote_value] += 1;
+            if (!roomVotersByVote[m.vote_value].includes(m.sender_name)) {
+                roomVotersByVote[m.vote_value].push(m.sender_name);
+            }
+        }
+    }
+    const totalRoomVotes = roomVoteCounts.love + roomVoteCounts.like + roomVoteCounts.maybe + roomVoteCounts.no;
     const lightboxItems: LightboxItem[] = looks.map((l) => ({
         id: l.id,
         title: l.title,
@@ -284,6 +296,16 @@ export default function GuestRoom({ campaign, participant, room }: GuestRoomProp
                                 : `Room: ${room.name} • Only members assigned here see these messages`}
                         </span>
                     </div>
+
+                    {totalRoomVotes > 0 && (
+                        <GraphicalVerdictChart
+                            title={`Live Votes in ${room.name}`}
+                            explicitVotes={roomVoteCounts}
+                            votersByVote={roomVotersByVote}
+                            currentViewerName={participant.name}
+                            compact
+                        />
+                    )}
 
                     {messages.map((msg) => (
                         <ChatBubble

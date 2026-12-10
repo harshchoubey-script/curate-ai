@@ -126,6 +126,7 @@ class AiOpinionSummaryScopesTest extends TestCase
         $allSummary = AiSummary::latest('id')->firstOrFail();
         $this->assertEquals(3, $allSummary->structured_payload['participant_count']);
         $this->assertEquals(2, $allSummary->structured_payload['explicit_votes']['love']);
+        $this->assertEquals(['Mummy', 'Rahul'], $allSummary->structured_payload['voters_by_vote']['love']);
         $this->assertNotEmpty($allSummary->structured_payload['concerns_and_disagreements']);
 
         // 2. Separate Room (Family room only — must NOT include Rahul's secret partner message!)
@@ -139,6 +140,7 @@ class AiOpinionSummaryScopesTest extends TestCase
         $this->assertEquals([$familyRoom->public_id], $familySummary->included_room_ids);
         $this->assertEquals(2, $familySummary->structured_payload['participant_count']);
         $this->assertEquals(1, $familySummary->structured_payload['explicit_votes']['love']);
+        $this->assertEquals(['Mummy'], $familySummary->structured_payload['voters_by_vote']['love']);
 
         // 3. Custom Subset (Mummy + Rahul only = 2 participants, 0 concerns from Didi)
         $this->actingAs($owner)->post("/shares/{$campaign->public_id}/summaries", [

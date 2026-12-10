@@ -780,4 +780,74 @@ class ShowroomTest extends TestCase
                 ->where('kpis.confirmed_sales', 1)
                 ->where('inventoryInsights.recent_confirmations.0.code', 'KUR-501'));
     }
+
+    public function test_customer_and_guest_votes_and_comparison_polls_appear_in_summary_with_voter_attribution(): void
+    {
+        config(['curate.convo.driver' => 'mock']);
+
+        $first = $this->item($this->shop, 'SAR-801', ['name' => 'Banarasi Gold Saree', 'price_inr' => 18500]);
+        $second = $this->item($this->shop, 'SAR-802', ['name' => 'Crimson Zari Saree', 'price_inr' => 21000]);
+
+        $otp = (string) $this->postJson('/s/kashi/otp/send', ['phone' => '9811002233', 'name' => 'Ananya'])
+            ->assertOk()
+            ->json('demo_otp');
+        $this->postJson('/s/kashi/otp/verify', ['phone' => '9811002233', 'otp' => $otp, 'name' => 'Ananya'])
+            ->assertOk();
+
+        $rooms = $this->getJson('/s/kashi/circle')->assertOk()->json('rooms');
+        $groupRoom = collect($rooms)->firstWhere('room_type', 'group');
+        $groupToken = basename($groupRoom['invite_url']);
+
+        // 1. Shopper posts A-vs-B comparison poll and votes Option A herself
+        $pollRes = $this->postJson("/s/kashi/circle/rooms/{$groupRoom['id']}/compare", [
+            'body' => 'Option A or Option B for wedding?',
+            'product_codes' => [$first->code, $second->code],
+        ])->assertCreated();
+        $pollMsgId = (int) $pollRes->json('rooms.0.messages.0.id');
+
+        $this->postJson("/s/kashi/circle/messages/{$pollMsgId}/vote-option", [
+            'option_index' => 0,
+        ])->assertOk()
+            ->assertJsonPath('rooms.0.vote_breakdown.comparison_polls.0.options.0.voters.0', 'Ananya')
+            ->assertJsonPath('rooms.0.vote_breakdown.comparison_polls.0.options.0.is_leader', true);
+
+        // 2. Shopper also casts a 1-tap quick vote (without needing body text)
+        $this->postJson("/s/kashi/circle/rooms/{$groupRoom['id']}/messages", [
+            'vote_value' => 'love',
+            'product_code' => $first->code,
+        ])->assertCreated()
+            ->assertJsonPath('rooms.0.vote_breakdown.explicit_votes.love', 1)
+            ->assertJsonPath('rooms.0.vote_breakdown.voters_by_vote.love.0', 'Ananya');
+
+        // 3. Summary now includes shopper's own vote + comparison poll votes + explicit voter breakdown
+        $sumBeforeGuest = $this->postJson('/s/kashi/circle/summarize', ['room_id' => $groupRoom['id']])
+            ->assertOk()
+            ->json('summaries.0');
+
+        $this->assertSame(1, $sumBeforeGuest['explicit_votes']['love']);
+        $this->assertSame(['Ananya'], $sumBeforeGuest['voters_by_vote']['love']);
+        $this->assertSame(1, $sumBeforeGuest['comparison_polls'][0]['total_votes']);
+        $this->assertSame(['Ananya'], $sumBeforeGuest['comparison_polls'][0]['options'][0]['voters']);
+        $this->assertStringContainsString('Ananya', $sumBeforeGuest['summary_text']);
+
+        // 4. Guest casts 1-tap quick vote AND votes Option A -> existing summary auto-refreshes live!
+        $this->postJson("/circle/{$groupToken}/messages", [
+            'sender_name' => 'Mummy',
+            'vote_value' => 'love',
+        ])->assertCreated()
+            ->assertJsonPath('room.vote_breakdown.explicit_votes.love', 2)
+            ->assertJsonPath('room.vote_breakdown.voters_by_vote.love', ['Ananya', 'Mummy']);
+
+        $this->postJson("/circle/{$groupToken}/messages/{$pollMsgId}/vote-option", [
+            'sender_name' => 'Mummy',
+            'option_index' => 0,
+        ])->assertOk();
+
+        $circleAfter = $this->getJson('/s/kashi/circle')->assertOk()->json();
+        $refreshedSummary = $circleAfter['summaries'][0];
+        $this->assertSame(2, $refreshedSummary['explicit_votes']['love']);
+        $this->assertSame(['Ananya', 'Mummy'], $refreshedSummary['voters_by_vote']['love']);
+        $this->assertSame(['Ananya', 'Mummy'], $refreshedSummary['comparison_polls'][0]['options'][0]['voters']);
+        $this->assertSame(100, $refreshedSummary['comparison_polls'][0]['options'][0]['percentage']);
+    }
 }
