@@ -6,9 +6,7 @@ import {
     ChevronDown,
     ChevronUp,
     Compass,
-    Crown,
     DoorOpen,
-    Gem,
     Grid2x2,
     Heart,
     Home,
@@ -16,7 +14,6 @@ import {
     QrCode,
     Search,
     ShieldCheck,
-    Shirt,
     ShoppingBag,
     SlidersHorizontal,
     Sparkles,
@@ -448,16 +445,6 @@ export default function Catalogue({
           })
         : products.data;
 
-    const categoryCircleList: Array<{ key: string; label: string; badge: string }> = [
-        { key: 'all', label: 'All Craft', badge: '✦' },
-        { key: 'saree', label: 'Banarasi Saree', badge: 'साड़ी' },
-        { key: 'bridal_lehenga', label: 'Bridal Lehenga', badge: 'लहंगा' },
-        { key: 'salwar_suit', label: 'Salwar Suit', badge: 'सूट' },
-        { key: 'kurti', label: 'Kurti', badge: 'कुर्ती' },
-        { key: 'western', label: 'Suit & Indo', badge: 'शेरवानी' },
-        { key: 'other', label: 'Zari Other', badge: 'ज़री' },
-    ];
-
     const heroFeatureProduct =
         products.data.find((p) => p.has_photo !== false && Boolean(p.photo_url)) ?? products.data[0] ?? null;
 
@@ -548,47 +535,6 @@ export default function Catalogue({
     return (
         <StorefrontLayout shop={shop} title="Smart Showroom" hideDefaultNav action={headerAction}>
             <div className="space-y-4 sm:space-y-5">
-                {/* Screen 1 Editorial Search + Filter Launcher */}
-                <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#77716B]" />
-                        <input
-                            type="search"
-                            value={searchQuery}
-                            onChange={(e) => {
-                                const val = e.target.value;
-                                setSearchQuery(val);
-                                if (val.trim() && catalogueEnabled && !catalogueOpen) {
-                                    setCatalogueOpen(true);
-                                }
-                            }}
-                            placeholder="Search Banarasi sarees, shades, codes…"
-                            className="w-full rounded-2xl border border-[#E6DFD2] bg-white py-2.5 pr-9 pl-10 text-xs font-medium text-[#151817] placeholder-[#8A837B] shadow-xs focus:border-[#C89B2B] focus:outline-none sm:text-sm"
-                        />
-                        {searchQuery && (
-                            <button
-                                type="button"
-                                onClick={() => setSearchQuery('')}
-                                aria-label="Clear search"
-                                className="absolute top-1/2 right-3 -translate-y-1/2 text-[#8A837B] hover:text-[#151817]"
-                            >
-                                <X className="h-3.5 w-3.5" />
-                            </button>
-                        )}
-                    </div>
-                    {catalogueEnabled && (
-                        <button
-                            type="button"
-                            onClick={() => openCatalogueSection(true)}
-                            aria-label="Open showroom filters"
-                            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl shadow-sm transition active:scale-95"
-                            style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
-                        >
-                            <SlidersHorizontal className="h-4 w-4" />
-                        </button>
-                    )}
-                </div>
-
                 {/* Screen 1 Segmented Audience Pills (Women | Men | Teen | Kids) */}
                 <div className="grid grid-cols-4 gap-2">
                     {(
@@ -637,8 +583,8 @@ export default function Catalogue({
                                 Kashi Heritage &amp; AI Drape Studio
                             </h1>
                             <p className="max-w-md text-xs leading-relaxed text-[#42504A] sm:text-sm">
-                                Discover handloom kadwa weaves, preview sarees or 3-piece suits in AI, and share privately
-                                with family.
+                                Scan tag code, try Banarasi sarees or 3-piece suits in AI, and browse our full
+                                showroom collection behind the Catalogue button.
                             </p>
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                                 <button
@@ -658,7 +604,8 @@ export default function Catalogue({
                                         onClick={() => openCatalogueSection(false)}
                                         className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D0BE] bg-white/95 px-4 py-2 text-xs font-bold text-[#141716] shadow-2xs transition hover:border-[#C89B2B] sm:text-sm"
                                     >
-                                        Browse All ({products.total})
+                                        <Grid2x2 className="h-3.5 w-3.5" />
+                                        {catalogueOpen ? 'View Catalogue Below' : `Open Catalogue (${products.total})`}
                                         <ArrowRight className="h-3.5 w-3.5" />
                                     </button>
                                 )}
@@ -666,84 +613,24 @@ export default function Catalogue({
                         </div>
 
                         {heroFeatureProduct && (
-                            <a
-                                href={heroFeatureProduct.url}
-                                className="group relative hidden h-36 w-28 shrink-0 overflow-hidden rounded-t-full rounded-b-2xl border-2 border-white bg-[#E3EAE5] shadow-md min-[380px]:block sm:h-48 sm:w-36"
-                            >
-                                <img
-                                    src={heroFeatureProduct.photo_url}
-                                    alt={heroFeatureProduct.name}
-                                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                                />
-                                <span className="absolute right-1.5 bottom-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[9px] font-bold text-[#122620] shadow-xs">
-                                    {displayPrice(heroFeatureProduct.price_inr)}
-                                </span>
-                            </a>
-                        )}
-                    </div>
-                </section>
-
-                {/* Screen 1 Horizontal Category Circles Strip */}
-                {catalogueEnabled && (
-                    <section className="space-y-2.5">
-                        <div className="flex items-center justify-between px-0.5">
-                            <h2 className="text-sm font-extrabold text-[#151817] sm:text-base">
-                                Kashi Weaves &amp; Categories
-                            </h2>
                             <button
                                 type="button"
                                 onClick={() => openCatalogueSection(false)}
-                                className="inline-flex items-center gap-1 text-xs font-bold hover:underline"
-                                style={{ color: shop.brand_colour }}
+                                title="Open Showroom Catalogue"
+                                className="group relative hidden h-36 w-28 shrink-0 overflow-hidden rounded-t-full rounded-b-2xl border-2 border-white bg-[#E3EAE5] shadow-md min-[380px]:block sm:h-44 sm:w-32"
                             >
-                                See all <ArrowRight className="h-3.5 w-3.5" />
+                                <img
+                                    src={heroFeatureProduct.photo_url}
+                                    alt="Showroom heritage weave"
+                                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                />
+                                <span className="absolute right-1.5 bottom-1.5 left-1.5 rounded-full bg-white/95 px-2 py-0.5 text-center text-[9px] font-extrabold text-[#122620] shadow-xs">
+                                    Catalogue ({products.total})
+                                </span>
                             </button>
-                        </div>
-
-                        <div className="flex gap-3 overflow-x-auto pb-1.5">
-                            {categoryCircleList.map((cat) => {
-                                const isActive = selectedCategory === cat.key && catalogueOpen;
-                                return (
-                                    <button
-                                        key={cat.key}
-                                        type="button"
-                                        onClick={() => {
-                                            setCatalogueOpen(true);
-                                            applyFilters(minPrice, maxPrice, selectedColour, cat.key);
-                                        }}
-                                        className="flex w-16 shrink-0 flex-col items-center gap-1.5 text-center sm:w-20"
-                                    >
-                                        <span
-                                            className={`flex h-14 w-14 items-center justify-center rounded-full border text-sm font-bold transition sm:h-16 sm:w-16 ${
-                                                isActive
-                                                    ? 'shadow-sm ring-2 ring-[#C89B2B]/50'
-                                                    : 'border-[#E6E0D4] bg-[#EEF2EF] text-[#1A2D26] hover:border-[#C89B2B]'
-                                            }`}
-                                            style={
-                                                isActive
-                                                    ? { backgroundColor: shop.brand_colour, color: accentContrast }
-                                                    : undefined
-                                            }
-                                        >
-                                            {cat.key === 'all' ? (
-                                                <Sparkles className="h-5 w-5" />
-                                            ) : cat.key === 'bridal_lehenga' ? (
-                                                <Crown className="h-5 w-5" />
-                                            ) : cat.key === 'saree' ? (
-                                                <Gem className="h-5 w-5" />
-                                            ) : (
-                                                <Shirt className="h-5 w-5" />
-                                            )}
-                                        </span>
-                                        <span className="line-clamp-1 text-[11px] font-semibold text-[#2A2623]">
-                                            {cat.label}
-                                        </span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </section>
-                )}
+                        )}
+                    </div>
+                </section>
 
                 {/* Live Trial Room Assignment Banner */}
                 {visit && visit.trial_room_status && visit.trial_room_status !== 'none' && (
@@ -945,7 +832,7 @@ export default function Catalogue({
                                 className="nm-btn text-xs"
                             >
                                 <Camera className="h-3.5 w-3.5 text-[#8B1E3F]" />
-                                {snapOpen ? 'Close Rack Upload' : 'Try Unlisted Rack Piece'}
+                                {snapOpen ? 'Close Custom Upload' : 'Send Custom Photo'}
                             </button>
                         )}
 
@@ -1006,17 +893,24 @@ export default function Catalogue({
                     </div>
                 )}
 
-                {/* Unlisted Rack Garment Upload Sheet (Only when tapped) */}
+                {/* Unlisted Rack Garment Upload Sheet (Held for Owner Confirmation before public listing) */}
                 {snapEnabled && snapOpen && (
                     <section className="nm-card space-y-3 p-4 sm:p-5">
                         <div className="flex items-start justify-between gap-3">
                             <div>
-                                <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#8B1E3F]">
-                                    Not in Catalogue Yet?
+                                <p
+                                    className="text-[10px] font-extrabold uppercase tracking-wider"
+                                    style={{ color: shop.brand_colour }}
+                                >
+                                    Send &amp; Hold for Owner Confirmation
                                 </p>
                                 <h2 className="text-sm font-bold text-[#141115]">
-                                    Snap Tag Code &amp; Outfit Photo to Try AI Immediately
+                                    Upload Custom Outfit Picture &amp; Try AI Privately
                                 </h2>
+                                <p className="mt-0.5 text-[11px] text-[#6B6168]">
+                                    Uploaded pieces stay hidden from the showroom catalogue until the Shop Owner or
+                                    Salesman confirms price and listing.
+                                </p>
                             </div>
                             <button
                                 type="button"
@@ -1040,7 +934,7 @@ export default function Catalogue({
                                 required
                                 value={snapCode}
                                 onChange={(e) => setSnapCode(e.target.value)}
-                                placeholder="Product Code or Barcode (e.g. KSH-126)"
+                                placeholder="Tag Code or Custom ID (e.g. KSH-126)"
                                 className="nm-input font-mono text-xs sm:col-span-6"
                             />
                             <input
@@ -1068,7 +962,7 @@ export default function Catalogue({
                                 className="nm-btn-primary text-xs sm:col-span-3"
                             >
                                 <Search className="h-3.5 w-3.5" />
-                                {snapBusy ? 'Saving…' : 'Upload & Try'}
+                                {snapBusy ? 'Sending…' : 'Send & Try AI'}
                             </button>
                         </form>
 
@@ -1083,13 +977,18 @@ export default function Catalogue({
                                         className="h-14 w-14 rounded-xl bg-white object-cover"
                                     />
                                     <div>
-                                        <p className="font-mono text-xs font-bold text-[#8B1E3F]">
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                            Held for Owner / Shopkeeper Confirmation
+                                        </span>
+                                        <p className="mt-1 font-mono text-xs font-bold text-[#8B1E3F]">
                                             <Tag className="mr-1 inline h-3 w-3" />
                                             {snappedResult.product.code}
                                         </p>
                                         <p className="text-sm font-bold text-[#141115]">{snappedResult.product.name}</p>
                                         <p className="text-xs text-[#4F474C]">
-                                            {displayPrice(snappedResult.product.price_inr)}
+                                            {snappedResult.product.price_inr > 0
+                                                ? displayPrice(snappedResult.product.price_inr)
+                                                : 'Price pending owner confirmation'}
                                         </p>
                                     </div>
                                 </div>
@@ -1169,84 +1068,7 @@ export default function Catalogue({
                     </section>
                 )}
 
-                {/* Screen 1 Concise "Trending Now" Spotlight (2 cards; Full Catalogue stays behind the button) */}
-                {catalogueEnabled && !catalogueOpen && products.data.length > 0 && (
-                    <section className="space-y-3">
-                        <div className="flex items-center justify-between px-0.5">
-                            <div>
-                                <h2 className="text-sm font-extrabold text-[#151817] sm:text-base">
-                                    Trending in Varanasi
-                                </h2>
-                                <p className="text-[11px] text-[#6E6760]">
-                                    Tap any piece to view details or try in AI
-                                </p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => openCatalogueSection(false)}
-                                className="inline-flex items-center gap-1 text-xs font-bold hover:underline"
-                                style={{ color: shop.brand_colour }}
-                            >
-                                See all ({products.total}) <ArrowRight className="h-3.5 w-3.5" />
-                            </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
-                            {products.data.slice(0, 3).map((p) => {
-                                const isLiked = visit?.liked_codes.includes(p.code) ?? false;
-                                return (
-                                    <div
-                                        key={p.code}
-                                        className="group overflow-hidden rounded-[1.35rem] border border-[#EAE4D8] bg-white p-2 shadow-xs transition hover:shadow-md"
-                                    >
-                                        <div className="relative overflow-hidden rounded-[1rem] bg-[#F2EFE8]">
-                                            <a href={p.url} className="block aspect-[3/4]">
-                                                <img
-                                                    src={p.photo_url}
-                                                    alt={p.name}
-                                                    loading="lazy"
-                                                    className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                                                />
-                                            </a>
-                                            <button
-                                                type="button"
-                                                disabled={togglingCode === `${p.code}:like`}
-                                                onClick={() => void toggleProductAction(p.code, 'like')}
-                                                aria-label={`Like ${p.name}`}
-                                                className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/95 text-[#1A1718] shadow-xs"
-                                            >
-                                                <Heart
-                                                    className={`h-3.5 w-3.5 ${
-                                                        isLiked ? 'fill-rose-600 text-rose-600' : ''
-                                                    }`}
-                                                />
-                                            </button>
-                                            <span className="absolute bottom-2 left-2 rounded-full bg-white/95 px-2.5 py-0.5 text-[10px] font-bold text-[#141716] shadow-xs">
-                                                {p.category ? p.category.replace('_', ' ') : 'Kashi Weave'}
-                                            </span>
-                                        </div>
-                                        <div className="mt-2 px-1 pb-1">
-                                            <a
-                                                href={p.url}
-                                                className="line-clamp-1 block text-xs font-bold text-[#151817] hover:underline sm:text-sm"
-                                            >
-                                                {p.name}
-                                            </a>
-                                            <div className="mt-0.5 flex items-center justify-between gap-1">
-                                                <strong className="text-xs font-extrabold text-[#151817] sm:text-sm">
-                                                    {displayPrice(p.price_inr)}
-                                                </strong>
-                                                <span className="font-mono text-[10px] text-[#787067]">{p.code}</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </section>
-                )}
-
-                {/* SHOWROOM CATALOGUE (Opened Behind the Button!) */}
+                {/* SHOWROOM CATALOGUE (Strictly Behind the Catalogue Button!) */}
                 {catalogueEnabled && catalogueOpen && (
                     <section id="catalogue-drawer" className="nm-card space-y-4 p-4 sm:p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1281,6 +1103,28 @@ export default function Catalogue({
                                     </button>
                                 )}
                             </div>
+                        </div>
+
+                        {/* Screen 2 Search Input inside Catalogue Drawer */}
+                        <div className="relative">
+                            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#77716B]" />
+                            <input
+                                type="search"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Search Banarasi sarees, shades, codes…"
+                                className="w-full rounded-2xl border border-[#E6DFD2] bg-[#FAF8F4] py-2.5 pr-9 pl-10 text-xs font-medium text-[#151817] placeholder-[#8A837B] focus:border-[#C89B2B] focus:bg-white focus:outline-none sm:text-sm"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchQuery('')}
+                                    aria-label="Clear search"
+                                    className="absolute top-1/2 right-3 -translate-y-1/2 text-[#8A837B] hover:text-[#151817]"
+                                >
+                                    <X className="h-3.5 w-3.5" />
+                                </button>
+                            )}
                         </div>
 
                         {/* Screen 2 Horizontal Category Pill Row (All | Saree | Lehenga | ...) */}

@@ -59,7 +59,7 @@ class ShopPreviewService
                 if ($existing) {
                     return $existing;
                 }
-                if (! $product->available) {
+                if (! $product->available && $product->photo_source !== 'customer_pending') {
                     throw ValidationException::withMessages(['product' => 'This item is currently unavailable.']);
                 }
                 if ($lockedShop->credit_balance < 1 || $lockedShop->monthlyUsage() >= $lockedShop->monthly_limit) {

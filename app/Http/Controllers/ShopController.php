@@ -279,6 +279,24 @@ class ShopController extends Controller
             ->values()
             ->all();
 
+        $pendingPhotos = $shop->products()
+            ->where('photo_source', 'customer_pending')
+            ->whereNotNull('pending_photo_path')
+            ->latest('updated_at')
+            ->get()
+            ->map(fn (Product $p): array => [
+                'code' => $p->code,
+                'barcode' => $p->barcode,
+                'name' => $p->name,
+                'category' => $p->category,
+                'rack' => $p->rack,
+                'price_inr' => (int) $p->price_inr,
+                'photo_url' => route('storefront.photo', [$shop, $p]),
+                'created_at' => $p->created_at?->toIso8601String(),
+            ])
+            ->values()
+            ->all();
+
         $upiOrders = $shop->purchaseConfirmations()
             ->with(['product:id,code,name', 'visit:id,customer_code,name,phone'])
             ->orderByDesc('id')
@@ -332,6 +350,7 @@ class ShopController extends Controller
             ],
             'customers' => $customers,
             'stockItems' => $stockItems,
+            'pendingPhotos' => $pendingPhotos,
             'upiOrders' => $upiOrders,
             'inventoryInsights' => app(OwnerInventoryInsightService::class)->analyze($shop),
         ]);
@@ -598,6 +617,7 @@ class ShopController extends Controller
             'stock_state' => $qty <= 0 ? 'out_of_stock' : ($qty <= $threshold ? 'low_stock' : 'in_stock'),
             'available' => (bool) $p->available,
             'has_photo' => $p->effectivePhotoPath() !== null,
+            'photo_source' => $p->effectivePhotoPath() ? ($p->photo_source ?: 'owner') : 'none',
             'photo_url' => route('storefront.photo', [$shop, $p]),
             'tryons_count' => (int) ($p->tryons_count ?? 0),
         ];

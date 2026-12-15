@@ -103,6 +103,7 @@ class ShopInventorySyncController extends Controller
                 'photo_path' => $product->pending_photo_path,
                 'pending_photo_path' => null,
                 'photo_source' => 'customer_approved',
+                'available' => true,
             ];
             if (! empty(trim((string) ($data['name'] ?? '')))) {
                 $updates['name'] = trim((string) $data['name']);
@@ -135,6 +136,7 @@ class ShopInventorySyncController extends Controller
             $product->update([
                 'pending_photo_path' => null,
                 'photo_source' => $product->photo_path ? 'owner' : 'none',
+                'available' => (bool) ($product->photo_path || $product->price_inr > 0),
             ]);
         }
 

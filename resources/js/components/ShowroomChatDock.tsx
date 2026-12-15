@@ -234,6 +234,12 @@ export default function ShowroomChatDock({
     const floorEndRef = useRef<HTMLDivElement>(null);
     const circleEndRef = useRef<HTMLDivElement>(null);
     const prevCountsRef = useRef<{ floor: number; circle: number }>({ floor: 0, circle: 0 });
+    const onFloorSyncRef = useRef(onFloorSync);
+    onFloorSyncRef.current = onFloorSync;
+    const roomsRef = useRef(rooms);
+    roomsRef.current = rooms;
+    const lastFocusKeyRef = useRef<number>(preferredFocusKey);
+    const pendingRoomTypeRef = useRef<'group' | 'direct' | null>(null);
 
     useEffect(() => {
         if (visit.messages) {
@@ -252,20 +258,39 @@ export default function ShowroomChatDock({
         });
     }, [initialCircle, preferredRoomType]);
 
+    // Jump to the requested thread ONLY once when preferredFocusKey increments — never on background sync polls!
     useEffect(() => {
-        if (preferredFocusKey === 0) return;
+        if (preferredFocusKey === 0 || preferredFocusKey === lastFocusKeyRef.current) {
+            return;
+        }
+        lastFocusKeyRef.current = preferredFocusKey;
         setActiveTab(preferredTab);
         setScreen('thread');
         setMenuOpen(false);
         setAttachOpen(false);
         setInviteOpen(false);
         if (preferredTab === 'circle') {
-            setSelectedRoomId((prev) => {
-                const match = rooms.find((r) => r.room_type === preferredRoomType);
-                return match?.id ?? prev ?? rooms[0]?.id ?? '';
-            });
+            pendingRoomTypeRef.current = preferredRoomType;
+            const match = roomsRef.current.find((r) => r.room_type === preferredRoomType);
+            if (match) {
+                setSelectedRoomId(match.id);
+                pendingRoomTypeRef.current = null;
+            }
+        } else {
+            pendingRoomTypeRef.current = null;
         }
-    }, [preferredFocusKey, preferredTab, preferredRoomType, rooms]);
+    }, [preferredFocusKey, preferredTab, preferredRoomType]);
+
+    // If preferred room hadn't loaded yet at jump time, select it once as soon as rooms arrive.
+    useEffect(() => {
+        const wantedType = pendingRoomTypeRef.current;
+        if (!wantedType || rooms.length === 0) return;
+        const match = rooms.find((r) => r.room_type === wantedType) ?? rooms[0];
+        if (match) {
+            setSelectedRoomId(match.id);
+        }
+        pendingRoomTypeRef.current = null;
+    }, [rooms]);
 
     const syncAll = useCallback(async () => {
         setCircleLoading(true);
@@ -276,19 +301,27 @@ export default function ShowroomChatDock({
 
         if (floorResult.status === 'fulfilled') {
             setFloorMessages(floorResult.value.messages);
-            onFloorSync?.(floorResult.value.messages, floorResult.value.customer_visit);
+            onFloorSyncRef.current?.(floorResult.value.messages, floorResult.value.customer_visit);
+        } else if (floorResult.reason && canFloorChat) {
+            setCircleError(
+                floorResult.reason instanceof Error
+                    ? floorResult.reason.message
+                    : 'Could not sync showroom staff chat.',
+            );
         }
 
         if (circleResult.status === 'fulfilled') {
             setRooms(circleResult.value.rooms);
             setSummaries(circleResult.value.summaries);
-            setCircleError('');
+            if (floorResult.status === 'fulfilled' || !canFloorChat) {
+                setCircleError('');
+            }
             setSelectedRoomId((prev) =>
                 prev && circleResult.value.rooms.some((r) => r.id === prev)
                     ? prev
                     : (circleResult.value.rooms[0]?.id ?? ''),
             );
-        } else {
+        } else if (canCircleChat) {
             setCircleError(
                 circleResult.reason instanceof Error
                     ? circleResult.reason.message
@@ -296,7 +329,27 @@ export default function ShowroomChatDock({
             );
         }
         setCircleLoading(false);
-    }, [shop.slug, onFloorSync]);
+    }, [shop.slug, canFloorChat, canCircleChat]);
+
+    useEffect(() => {
+        if (!open) return;
+
+        const onKeyDown = (ev: KeyboardEvent) => {
+            if (ev.key === 'Escape') {
+                if (menuOpen) {
+                    setMenuOpen(false);
+                } else if (attachOpen) {
+                    setAttachOpen(false);
+                } else if (screen === 'thread') {
+                    setScreen('list');
+                } else {
+                    onClose();
+                }
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [open, menuOpen, attachOpen, screen, onClose]);
 
     useEffect(() => {
         if (!open) return;
@@ -464,6 +517,7 @@ export default function ShowroomChatDock({
     };
 
     const voteComparisonOption = async (messageId: number, optionIndex: number) => {
+        setCircleError('');
         try {
             const res = await shopRequest<CircleStatePayload>(
                 `/s/${shop.slug}/circle/messages/${messageId}/vote-option`,
@@ -475,8 +529,8 @@ export default function ShowroomChatDock({
             );
             setRooms(res.rooms);
             setSummaries(res.summaries);
-        } catch {
-            // Ignore poll vote error
+        } catch (ex) {
+            setCircleError(ex instanceof Error ? ex.message : 'Could not save vote.');
         }
     };
 
@@ -484,6 +538,7 @@ export default function ShowroomChatDock({
         const trimmed = text.trim();
         if (!trimmed) return;
         setFloorSending(true);
+        setCircleError('');
         try {
             const res = await shopRequest<{ messages: FloorMessageItem[] }>(`/s/${shop.slug}/chat`, {
                 method: 'POST',
@@ -496,6 +551,8 @@ export default function ShowroomChatDock({
             setFloorMessages(res.messages);
             setFloorInput('');
             setAttachOpen(false);
+        } catch (ex) {
+            setCircleError(ex instanceof Error ? ex.message : 'Could not send message to showroom desk.');
         } finally {
             setFloorSending(false);
         }
@@ -583,8 +640,8 @@ export default function ShowroomChatDock({
                 },
             );
             setRooms(res.rooms);
-        } catch {
-            // Ignore reaction error
+        } catch (ex) {
+            setCircleError(ex instanceof Error ? ex.message : 'Could not update reaction.');
         }
     };
 
@@ -651,14 +708,25 @@ export default function ShowroomChatDock({
         <>
             {/* Chats List Header matched to Showroom Theme */}
             <div
-                className="flex items-center justify-between px-4 py-3"
+                className="flex items-center justify-between px-2 py-3 sm:px-3"
                 style={{ backgroundColor: accent, color: accentContrast }}
             >
-                <div>
-                    <h2 className="text-base font-bold tracking-tight">Chats</h2>
-                    <p className="text-[11px] opacity-80">
-                        {shop.name} · Pass {visit.customer_code}
-                    </p>
+                <div className="flex min-w-0 items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-black/15"
+                        aria-label="Back to showroom"
+                        title="Back to showroom"
+                    >
+                        <ArrowLeft className="h-5 w-5" />
+                    </button>
+                    <div className="min-w-0">
+                        <h2 className="text-base font-bold tracking-tight">Chats</h2>
+                        <p className="truncate text-[11px] opacity-80">
+                            {shop.name} · Pass {visit.customer_code}
+                        </p>
+                    </div>
                 </div>
                 <div className="flex items-center gap-1">
                     {canCircleChat && (
@@ -682,6 +750,19 @@ export default function ShowroomChatDock({
                     </button>
                 </div>
             </div>
+
+            {circleError && (
+                <div className="flex items-center justify-between gap-2 bg-red-50 px-3 py-1.5 text-[11px] text-red-700">
+                    <span className="truncate">{circleError}</span>
+                    <button
+                        type="button"
+                        onClick={() => void syncAll()}
+                        className="inline-flex shrink-0 items-center gap-1 font-bold"
+                    >
+                        <RefreshCw className="h-3 w-3" /> Retry
+                    </button>
+                </div>
+            )}
 
             {creatingRoom && (
                 <form
@@ -1562,9 +1643,13 @@ export default function ShowroomChatDock({
             role="dialog"
             aria-modal="true"
             aria-label="Showroom chats"
+            onClick={onClose}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
         >
-            <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F1ECE3] shadow-2xl sm:h-[86dvh] sm:max-h-[780px] sm:max-w-[440px] sm:rounded-3xl sm:border sm:border-white/75">
+            <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F1ECE3] shadow-2xl sm:h-[86dvh] sm:max-h-[780px] sm:max-w-[440px] sm:rounded-3xl sm:border sm:border-white/75"
+            >
                 {screen === 'list' ? renderChatsList() : renderThreadView()}
             </div>
         </div>

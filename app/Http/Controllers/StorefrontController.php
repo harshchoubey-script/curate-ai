@@ -35,7 +35,13 @@ class StorefrontController extends Controller
     public function catalogue(Request $request, Shop $shop): Response
     {
         $visit = $this->verifiedVisit($request, $shop);
-        $availableQuery = $shop->products()->where('available', true);
+        $availableQuery = $shop->products()
+            ->where('available', true)
+            ->where(function ($q): void {
+                $q->whereNull('photo_source')
+                    ->orWhere('photo_source', '!=', 'customer_pending')
+                    ->orWhereNotNull('photo_path');
+            });
 
         $colours = (clone $availableQuery)
             ->whereNotNull('colour')
@@ -434,7 +440,7 @@ SVG;
                 'price_inr' => 0,
                 'pending_photo_path' => $storedPath,
                 'photo_source' => 'customer_pending',
-                'available' => true,
+                'available' => false,
             ]);
             $fallbackSaved = true;
             $createdFromSnap = true;
@@ -451,10 +457,16 @@ SVG;
             $fallbackSaved = true;
         }
 
+        if ($fallbackSaved) {
+            $visit = $this->verifiedVisit($request, $shop);
+            ShopFloorUpdated::forShop($shop, $visit?->customer_code ?? 'WALKIN', 'pending_photo');
+        }
+
         return response()->json([
             'product' => $product->fresh()->publicDetails($shop),
             'fallback_saved' => $fallbackSaved,
             'created_from_snap' => $createdFromSnap,
+            'held_for_confirmation' => $product->fresh()->photo_source === 'customer_pending',
         ]);
     }
 
@@ -705,7 +717,7 @@ SVG;
                         'pending_photo_path' => $compositePath,
                         'extra_photos_json' => $sheet['stored_paths'],
                         'photo_source' => 'customer_pending',
-                        'available' => true,
+                        'available' => false,
                     ]);
                 } else {
                     $updates = [
@@ -792,7 +804,7 @@ SVG;
                         'stock_qty' => 1,
                         'pending_photo_path' => $preStoredGarment,
                         'photo_source' => 'customer_pending',
-                        'available' => true,
+                        'available' => false,
                     ]);
                 } elseif (! $prod->photo_path) {
                     $prod->update([

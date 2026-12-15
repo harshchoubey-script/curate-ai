@@ -940,4 +940,70 @@ class ShowroomTest extends TestCase
                 ->where('upiOrders.0.payment_status', 'verified')
                 ->where('stockItems.0.code', 'BAN-905'));
     }
+
+    public function test_custom_customer_photo_uploads_are_held_for_owner_confirmation_before_catalogue_listing(): void
+    {
+        $this->item($this->shop, 'OFCL-101', ['name' => 'Official Pure Katan Saree', 'price_inr' => 18000]);
+
+        $otp = (string) $this->postJson('/s/kashi/otp/send', ['phone' => '9811122233', 'name' => 'Meera'])
+            ->assertOk()
+            ->json('demo_otp');
+        $this->postJson('/s/kashi/otp/verify', ['phone' => '9811122233', 'otp' => $otp, 'name' => 'Meera'])
+            ->assertOk();
+
+        // Customer uploads custom picture -> created on hold, NOT directly listed in public catalogue
+        $this->post('/s/kashi/snap-product', [
+            'code_or_barcode' => 'CUST-901',
+            'name' => 'Customer Custom Zari Look',
+            'category' => 'saree',
+            'photo' => $this->photo(),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('created_from_snap', true)
+            ->assertJsonPath('held_for_confirmation', true)
+            ->assertJsonPath('product.photo_source', 'customer_pending');
+
+        $this->post('/s/kashi/smart-try-on', [
+            'audience' => 'female',
+            'garment_type' => 'saree_banarasi',
+            'photo' => $this->photo(),
+            'item_code' => 'CUST-902',
+            'item_name' => 'Customer 3-Angle Saree Hold',
+            'angle_photos' => [$this->photo(), $this->photo()],
+            'consent' => '1',
+        ], ['Accept' => 'application/json'])
+            ->assertAccepted()
+            ->assertJsonPath('items.0.product.photo_source', 'customer_pending');
+
+        // Public catalogue must list only official approved product (OFCL-101), not held customer uploads
+        $this->get('/s/kashi')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->has('products.data', 1)
+                ->where('products.data.0.code', 'OFCL-101'));
+
+        // Owner sees held uploads in pendingPhotos confirmation queue
+        $this->actingAs($this->owner)
+            ->get('/shops/kashi/owner')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->has('pendingPhotos', 2));
+
+        // Owner confirms CUST-901 -> now it gets listed in the public showroom catalogue
+        $this->actingAs($this->owner)
+            ->postJson('/shops/kashi/products/CUST-901/approve-photo', [
+                'decision' => 'approve',
+                'name' => 'Confirmed Kashi Bridal Weave',
+                'price_inr' => 24500,
+                'rack' => 'Shelf C-2',
+            ])
+            ->assertOk()
+            ->assertJsonPath('approved', true)
+            ->assertJsonPath('product.available', true);
+
+        $this->get('/s/kashi')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->has('products.data', 2));
+    }
 }

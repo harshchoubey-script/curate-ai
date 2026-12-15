@@ -73,8 +73,20 @@ interface AdminStockRow {
     stock_state: 'in_stock' | 'low_stock' | 'out_of_stock';
     available: boolean;
     has_photo: boolean;
+    photo_source?: string;
     photo_url: string;
     tryons_count: number;
+}
+
+interface PendingCustomerPhoto {
+    code: string;
+    barcode: string | null;
+    name: string;
+    category?: string;
+    rack: string | null;
+    price_inr: number;
+    photo_url: string;
+    created_at?: string | null;
 }
 
 interface AdminPaymentOrderRow {
@@ -149,6 +161,7 @@ interface Props {
     funnel: Array<{ stage: string; count: number }>;
     customers: OwnerCustomerRecord[];
     stockItems?: AdminStockRow[];
+    pendingPhotos?: PendingCustomerPhoto[];
     upiOrders?: AdminPaymentOrderRow[];
     inventoryInsights?: InventoryInsightsPayload;
     industryPresets?: IndustryPresetOption[];
@@ -218,6 +231,7 @@ export default function OwnerDashboard({
     funnel,
     customers,
     stockItems: initialStock = [],
+    pendingPhotos: initialPendingPhotos = [],
     upiOrders: initialUpiOrders = [],
     inventoryInsights: initialInsights,
     industryPresets = [],
@@ -230,6 +244,13 @@ export default function OwnerDashboard({
     // Insights
     const [insights, setInsights] = useState<InventoryInsightsPayload | undefined>(initialInsights);
     const [refreshingInsights, setRefreshingInsights] = useState(false);
+
+    // Pending Customer Uploads Approval Queue
+    const [pendingList, setPendingList] = useState<PendingCustomerPhoto[]>(initialPendingPhotos);
+    const [pendingEdits, setPendingEdits] = useState<
+        Record<string, { name: string; price_inr: string; rack: string }>
+    >({});
+    const [pendingBusyCode, setPendingBusyCode] = useState<string | null>(null);
 
     // Stock Management State
     const [stockList, setStockList] = useState<AdminStockRow[]>(initialStock);
@@ -404,6 +425,64 @@ export default function OwnerDashboard({
         }
     };
 
+    const reviewPendingUpload = async (item: PendingCustomerPhoto, decision: 'approve' | 'reject') => {
+        const draft = pendingEdits[item.code] ?? {
+            name: item.name,
+            price_inr: String(item.price_inr || ''),
+            rack: item.rack || '',
+        };
+        setPendingBusyCode(item.code);
+        setStockError('');
+        try {
+            const res = await shopRequest<{
+                approved: boolean;
+                code: string;
+                photo_source: string;
+                product?: AdminStockRow;
+            }>(`${base}/products/${encodeURIComponent(item.code)}/approve-photo`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    decision,
+                    name: decision === 'approve' ? draft.name : undefined,
+                    price_inr: decision === 'approve' && draft.price_inr !== '' ? Number(draft.price_inr) : undefined,
+                    rack: decision === 'approve' && draft.rack !== '' ? draft.rack : undefined,
+                }),
+            });
+            setPendingList((prev) => prev.filter((p) => p.code !== item.code));
+            if (decision === 'approve' && res.approved) {
+                setStockList((prev) =>
+                    prev.map((row) =>
+                        row.code === item.code
+                            ? {
+                                  ...row,
+                                  name: draft.name.trim() || row.name,
+                                  price_inr: draft.price_inr !== '' ? Number(draft.price_inr) : row.price_inr,
+                                  rack: draft.rack.trim() || row.rack,
+                                  available: true,
+                                  photo_source: 'customer_approved',
+                              }
+                            : row,
+                    ),
+                );
+                setStockNotice(`Confirmed ${item.code} — now published in showroom catalogue.`);
+            } else {
+                setStockList((prev) =>
+                    prev.map((row) =>
+                        row.code === item.code
+                            ? { ...row, available: row.has_photo && row.price_inr > 0, photo_source: 'none' }
+                            : row,
+                    ),
+                );
+                setStockNotice(`Rejected pending upload ${item.code} — kept hidden from showroom catalogue.`);
+            }
+        } catch (ex) {
+            setStockError((ex as Error).message);
+        } finally {
+            setPendingBusyCode(null);
+        }
+    };
+
     const filteredStock = stockList.filter((item) => {
         if (stockFilter !== 'all' && item.stock_state !== stockFilter) {
             return false;
@@ -485,7 +564,12 @@ export default function OwnerDashboard({
                             id: 'stock' as const,
                             label: `Stock (${stockList.length})`,
                             icon: Boxes,
-                            badge: lowStockTotal > 0 ? `${lowStockTotal} low` : null,
+                            badge:
+                                pendingList.length > 0
+                                    ? `${pendingList.length} hold`
+                                    : lowStockTotal > 0
+                                      ? `${lowStockTotal} low`
+                                      : null,
                         },
                         {
                             id: 'upi' as const,
@@ -533,6 +617,27 @@ export default function OwnerDashboard({
             {/* TAB 1: OVERVIEW & AI INSIGHTS */}
             {activeTab === 'overview' && (
                 <div className="space-y-5">
+                    {pendingList.length > 0 && (
+                        <div className="nm-card-sm flex flex-wrap items-center justify-between gap-3 border-amber-300 bg-amber-50/90 px-4 py-3 text-xs">
+                            <div>
+                                <p className="font-extrabold uppercase tracking-wider text-amber-900">
+                                    Customer Uploads On Hold ({pendingList.length})
+                                </p>
+                                <p className="text-[#4F474C]">
+                                    Customers uploaded {pendingList.length} custom outfit image(s). They stay hidden from
+                                    the showroom catalogue until you confirm price and approve listing.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('stock')}
+                                className="nm-btn-primary min-h-[36px] px-4 py-1 text-xs"
+                            >
+                                Review &amp; Confirm ({pendingList.length})
+                            </button>
+                        </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                         {[
                             { label: 'Walk-ins', value: kpis.verified_visits, icon: Users },
@@ -765,6 +870,127 @@ export default function OwnerDashboard({
             {/* TAB 2: STOCK MANAGEMENT */}
             {activeTab === 'stock' && (
                 <section className="nm-card space-y-4 p-4 sm:p-5">
+                    {pendingList.length > 0 && (
+                        <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/85 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+                                        Pending Owner Confirmation ({pendingList.length})
+                                    </p>
+                                    <h3 className="text-sm font-bold text-[#141115]">
+                                        Held Customer Uploads — Approve Before Listing in Catalogue
+                                    </h3>
+                                </div>
+                            </div>
+                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                {pendingList.map((item) => {
+                                    const draft = pendingEdits[item.code] ?? {
+                                        name: item.name,
+                                        price_inr: String(item.price_inr || ''),
+                                        rack: item.rack || '',
+                                    };
+                                    return (
+                                        <div
+                                            key={item.code}
+                                            className="space-y-2.5 rounded-2xl border border-amber-200 bg-white p-3"
+                                        >
+                                            <div className="flex items-center gap-3">
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setZoomItem({
+                                                            title: `${item.code} · ${item.name}`,
+                                                            subtitle: 'Customer Custom Upload · On Hold',
+                                                            generatedUrl: item.photo_url,
+                                                        })
+                                                    }
+                                                    className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-[#161013]"
+                                                    title="Tap to inspect photo"
+                                                >
+                                                    <img
+                                                        src={item.photo_url}
+                                                        alt={item.name}
+                                                        className="h-full w-full object-cover"
+                                                    />
+                                                </button>
+                                                <div className="min-w-0">
+                                                    <p className="truncate font-mono text-[11px] font-bold text-[#8B1E3F]">
+                                                        {item.code}
+                                                    </p>
+                                                    <p className="truncate text-xs font-bold text-[#141115]">
+                                                        {item.name}
+                                                    </p>
+                                                    <p className="truncate text-[11px] text-[#6B6168]">
+                                                        {item.price_inr > 0
+                                                            ? displayPrice(item.price_inr)
+                                                            : 'Price not set'}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                                                <input
+                                                    type="text"
+                                                    value={draft.name}
+                                                    onChange={(e) =>
+                                                        setPendingEdits((prev) => ({
+                                                            ...prev,
+                                                            [item.code]: { ...draft, name: e.target.value },
+                                                        }))
+                                                    }
+                                                    placeholder="Outfit Name"
+                                                    className="col-span-2 rounded-lg border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-1"
+                                                />
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    value={draft.price_inr}
+                                                    onChange={(e) =>
+                                                        setPendingEdits((prev) => ({
+                                                            ...prev,
+                                                            [item.code]: { ...draft, price_inr: e.target.value },
+                                                        }))
+                                                    }
+                                                    placeholder="Price ₹"
+                                                    className="rounded-lg border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-1"
+                                                />
+                                                <input
+                                                    type="text"
+                                                    value={draft.rack}
+                                                    onChange={(e) =>
+                                                        setPendingEdits((prev) => ({
+                                                            ...prev,
+                                                            [item.code]: { ...draft, rack: e.target.value },
+                                                        }))
+                                                    }
+                                                    placeholder="Rack / Shelf"
+                                                    className="rounded-lg border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-1"
+                                                />
+                                            </div>
+                                            <div className="flex gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    disabled={pendingBusyCode === item.code}
+                                                    onClick={() => void reviewPendingUpload(item, 'approve')}
+                                                    className="flex-1 rounded-full bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                                                >
+                                                    Confirm &amp; List
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={pendingBusyCode === item.code}
+                                                    onClick={() => void reviewPendingUpload(item, 'reject')}
+                                                    className="rounded-full border border-red-300 px-3 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                                >
+                                                    Reject
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
                     <div className="flex flex-wrap items-center justify-between gap-2.5">
                         <div>
                             <h2 className="text-base font-bold text-[#141115]">
