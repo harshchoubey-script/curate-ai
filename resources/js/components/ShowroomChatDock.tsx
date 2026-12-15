@@ -2,21 +2,20 @@ import { usePage } from '@inertiajs/react';
 import {
     ArrowLeft,
     Check,
-    Columns2,
     Copy,
     CornerUpLeft,
     ExternalLink,
     ImagePlus,
     Lock,
-    Maximize2,
     MessageCircle,
-    Minimize2,
+    MoreVertical,
     Plus,
     RefreshCw,
     Scale,
     Send,
     Share2,
     Sparkles,
+    Store,
     Users,
     X,
 } from 'lucide-react';
@@ -161,13 +160,17 @@ function formatChatClock(iso?: string | null): string {
     if (!iso) {
         return '';
     }
-    try {
-        return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) {
         return '';
     }
+
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/**
+ * WhatsApp-style mobile chat shell: simple Chats List -> single uncluttered Chat Screen.
+ */
 export default function ShowroomChatDock({
     shop,
     visit,
@@ -186,6 +189,8 @@ export default function ShowroomChatDock({
     const { props: shared } = usePage<SharedPageProps>();
     const canFloorChat = isShopFeatureEnabled(shop, 'floor_salesman_chat');
     const canCircleChat = isShopFeatureEnabled(shop, 'family_circle_chat');
+
+    const [screen, setScreen] = useState<'list' | 'thread'>(preferredFocusKey > 0 ? 'thread' : 'list');
     const [activeTab, setActiveTab] = useState<'owner' | 'circle'>(
         preferredTab === 'owner' && !canFloorChat
             ? 'circle'
@@ -193,15 +198,13 @@ export default function ShowroomChatDock({
               ? 'owner'
               : preferredTab,
     );
-    const [dualView, setDualView] = useState(false);
-    const [expandedView, setExpandedView] = useState(false);
 
-    // Chat 1: Owner & Salesman Floor Staff
+    // Owner / Floor Salesman chat
     const [floorMessages, setFloorMessages] = useState<FloorMessageItem[]>(visit.messages ?? []);
     const [floorInput, setFloorInput] = useState('');
     const [floorSending, setFloorSending] = useState(false);
 
-    // Chat 2: Family Group + 1-on-1 Side Chat
+    // Family Circle & 1-on-1 rooms
     const [rooms, setRooms] = useState<CircleRoomItem[]>(initialCircle?.rooms ?? []);
     const [summaries, setSummaries] = useState<CircleSummaryItem[]>(initialCircle?.summaries ?? []);
     const [selectedRoomId, setSelectedRoomId] = useState<string>(initialCircle?.rooms[0]?.id ?? '');
@@ -209,18 +212,24 @@ export default function ShowroomChatDock({
     const [circleInput, setCircleInput] = useState('');
     const [circleSending, setCircleSending] = useState(false);
     const [voiceLocale, setVoiceLocale] = useState<'en' | 'hi' | 'ta' | 'te' | 'gu' | 'mr' | 'bn'>('hi');
-    const [comparingOpen, setComparingOpen] = useState(false);
-    const [shareLookOpen, setShareLookOpen] = useState(false);
     const [replyTarget, setReplyTarget] = useState<{ sender: string; snippet: string } | null>(null);
     const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
     const [compareTitle, setCompareTitle] = useState('');
-    const [creatingRoom, setCreatingRoom] = useState(false);
-    const [inviteOpen, setInviteOpen] = useState(false);
     const [newRoomName, setNewRoomName] = useState('');
     const [newRoomType, setNewRoomType] = useState<'group' | 'direct'>('direct');
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [summarizing, setSummarizing] = useState(false);
     const [circleError, setCircleError] = useState('');
+
+    // Sleek on-demand WhatsApp panels (never stacked simultaneously)
+    const [creatingRoom, setCreatingRoom] = useState(false);
+    const [inviteOpen, setInviteOpen] = useState(false);
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [attachOpen, setAttachOpen] = useState(false);
+    const [comparingOpen, setComparingOpen] = useState(false);
+    const [shareLookOpen, setShareLookOpen] = useState(false);
+    const [summaryOpen, setSummaryOpen] = useState(false);
+
     const inviteInputRef = useRef<HTMLInputElement>(null);
     const floorEndRef = useRef<HTMLDivElement>(null);
     const circleEndRef = useRef<HTMLDivElement>(null);
@@ -246,6 +255,10 @@ export default function ShowroomChatDock({
     useEffect(() => {
         if (preferredFocusKey === 0) return;
         setActiveTab(preferredTab);
+        setScreen('thread');
+        setMenuOpen(false);
+        setAttachOpen(false);
+        setInviteOpen(false);
         if (preferredTab === 'circle') {
             setSelectedRoomId((prev) => {
                 const match = rooms.find((r) => r.room_type === preferredRoomType);
@@ -319,20 +332,20 @@ export default function ShowroomChatDock({
     const activeCircleMsgCount = activeRoomForScroll?.messages.length ?? 0;
 
     useEffect(() => {
-        if (!open) return;
+        if (!open || screen !== 'thread') return;
         if (floorMessages.length > prevCountsRef.current.floor) {
             floorEndRef.current?.scrollIntoView({ behavior: 'smooth' });
         }
         prevCountsRef.current.floor = floorMessages.length;
-    }, [open, floorMessages.length]);
+    }, [open, screen, floorMessages.length]);
 
     useEffect(() => {
-        if (!open) return;
+        if (!open || screen !== 'thread') return;
         if (activeCircleMsgCount > prevCountsRef.current.circle) {
             circleEndRef.current?.scrollIntoView({ behavior: 'smooth' });
         }
         prevCountsRef.current.circle = activeCircleMsgCount;
-    }, [open, activeCircleMsgCount, selectedRoomId]);
+    }, [open, screen, activeCircleMsgCount, selectedRoomId]);
 
     if (!open) {
         return null;
@@ -340,6 +353,30 @@ export default function ShowroomChatDock({
 
     const activeRoom = rooms.find((r) => r.id === selectedRoomId) ?? rooms[0] ?? null;
     const viewerName = visit.name?.trim() || visit.customer_code;
+
+    const effectiveTab: 'owner' | 'circle' =
+        activeTab === 'owner' && !canFloorChat
+            ? 'circle'
+            : activeTab === 'circle' && !canCircleChat
+              ? 'owner'
+              : activeTab;
+
+    const openFloorThread = () => {
+        setActiveTab('owner');
+        setScreen('thread');
+        setMenuOpen(false);
+        setAttachOpen(false);
+        setInviteOpen(false);
+    };
+
+    const openCircleThread = (roomId: string) => {
+        setSelectedRoomId(roomId);
+        setActiveTab('circle');
+        setScreen('thread');
+        setMenuOpen(false);
+        setAttachOpen(false);
+        setInviteOpen(false);
+    };
 
     const sendCircleQuickVote = async (voteValue: VoteKey) => {
         if (!activeRoom) return;
@@ -362,6 +399,7 @@ export default function ShowroomChatDock({
             setRooms(res.rooms);
             setSummaries(res.summaries);
             setCircleInput('');
+            setAttachOpen(false);
         } catch (ex) {
             setCircleError((ex as Error).message);
         } finally {
@@ -457,6 +495,7 @@ export default function ShowroomChatDock({
             });
             setFloorMessages(res.messages);
             setFloorInput('');
+            setAttachOpen(false);
         } finally {
             setFloorSending(false);
         }
@@ -501,6 +540,7 @@ export default function ShowroomChatDock({
             setCircleInput('');
             setReplyTarget(null);
             setShareLookOpen(false);
+            setAttachOpen(false);
         } catch (ex) {
             setCircleError((ex as Error).message);
         } finally {
@@ -524,9 +564,9 @@ export default function ShowroomChatDock({
             });
             setRooms(res.rooms);
             setSummaries(res.summaries);
-            setSelectedRoomId(res.created_room_id);
             setNewRoomName('');
             setCreatingRoom(false);
+            openCircleThread(res.created_room_id);
         } catch (ex) {
             setCircleError((ex as Error).message);
         }
@@ -551,6 +591,8 @@ export default function ShowroomChatDock({
     const handleSummarize = async (roomId?: string) => {
         setSummarizing(true);
         setCircleError('');
+        setMenuOpen(false);
+        setAttachOpen(false);
         try {
             const res = await shopRequest<{ rooms: CircleRoomItem[]; summaries: CircleSummaryItem[] }>(
                 `/s/${shop.slug}/circle/summarize`,
@@ -562,6 +604,7 @@ export default function ShowroomChatDock({
             );
             setRooms(res.rooms);
             setSummaries(res.summaries);
+            setSummaryOpen(true);
         } catch (ex) {
             setCircleError((ex as Error).message);
         } finally {
@@ -596,262 +639,347 @@ export default function ShowroomChatDock({
         } else {
             inviteInputRef.current?.focus();
             inviteInputRef.current?.select();
-            setCircleError('Link highlighted above — press Ctrl+C or click "Open Guest View".');
+            setCircleError('Tap and copy the invite link below.');
         }
     };
 
-    const renderOwnerPane = () => (
-        <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex items-center justify-between border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2">
+    const lastFloorMsg = floorMessages[floorMessages.length - 1] ?? null;
+
+    const renderChatsList = () => (
+        <>
+            {/* WhatsApp Chats List Header */}
+            <div className="flex items-center justify-between bg-[#075E54] px-4 py-3 text-white">
                 <div>
-                    <p className="text-xs font-bold text-[#141115]">Chat 1 · Owner &amp; Floor Salesman</p>
-                    <p className="text-[11px] text-[#6B6168]">
-                        Item photos only — your selfie &amp; try-on never go to staff (Pass: {visit.customer_code})
+                    <h2 className="text-base font-bold tracking-tight">Chats</h2>
+                    <p className="text-[11px] text-white/75">
+                        {shop.name} · Pass {visit.customer_code}
                     </p>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" /> Live
-                </span>
-            </div>
-
-            <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#F8F4EE] p-3">
-                {floorMessages.length === 0 ? (
-                    <p className="py-10 text-center text-xs text-[#6B6168]">
-                        Message the showroom owner or salesman for help pulling sarees or approving photos.
-                    </p>
-                ) : (
-                    floorMessages.map((msg) => (
-                        <div
-                            key={msg.id}
-                            className={`flex flex-col ${msg.sender_type === 'customer' ? 'items-end' : 'items-start'}`}
-                        >
-                            <div
-                                className={`max-w-[88%] rounded-2xl px-3 py-2 text-xs shadow-xs ${
-                                    msg.sender_type === 'customer'
-                                        ? 'bg-[#8B1E3F] text-white'
-                                        : 'border border-[#E7DED1] bg-white text-[#141115]'
-                                }`}
-                            >
-                                <div className="mb-0.5 flex items-center justify-between gap-3">
-                                    <p className="text-[10px] font-bold opacity-80">{msg.sender_label}</p>
-                                    {msg.created_at && (
-                                        <span className="text-[9px] opacity-65">{formatChatClock(msg.created_at)}</span>
-                                    )}
-                                </div>
-                                <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
-                                {msg.product && (
-                                    <ChatMediaCard
-                                        product={msg.product}
-                                        compact
-                                        actions={
-                                            onToggleProduct ? (
-                                                <div className="flex gap-1.5">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => void onToggleProduct(msg.product!.code, 'like')}
-                                                        className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#8B1E3F] shadow-2xs"
-                                                    >
-                                                        {visit.liked_codes.includes(msg.product.code)
-                                                            ? '♥ Liked'
-                                                            : '♡ Like'}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => void onToggleProduct(msg.product!.code, 'cart')}
-                                                        className="rounded-full bg-[#141115] px-2.5 py-0.5 text-[10px] font-semibold text-white"
-                                                    >
-                                                        {visit.cart_codes.includes(msg.product.code)
-                                                            ? '✓ In Cart'
-                                                            : '+ Cart'}
-                                                    </button>
-                                                </div>
-                                            ) : null
-                                        }
-                                    />
-                                )}
-                            </div>
-                        </div>
-                    ))
-                )}
-                <div ref={floorEndRef} />
-            </div>
-
-            <div className="flex gap-1.5 overflow-x-auto border-t border-[#F1E8DB] bg-white px-3 py-1.5">
-                {(currentProduct
-                    ? [
-                          `Please bring ${currentProduct.code} to trial room`,
-                          'Can you approve the uploaded photo?',
-                          'Any similar shades in stock?',
-                      ]
-                    : ['Please bring my cart items', 'Any darker shades?', 'Ready for trial room']
-                ).map((chip) => (
-                    <button
-                        key={chip}
-                        type="button"
-                        onClick={() => void sendFloorMessage(chip)}
-                        className="shrink-0 rounded-full bg-[#FAF7F2] px-2.5 py-1 text-[10px] font-semibold text-[#4F474C] hover:bg-[#F3ECE2]"
-                    >
-                        {chip}
-                    </button>
-                ))}
-            </div>
-
-            <form
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    void sendFloorMessage(floorInput);
-                }}
-                className="flex items-center gap-2 border-t border-[#E7DED1] bg-white p-2.5"
-            >
-                <input
-                    type="text"
-                    value={floorInput}
-                    onChange={(e) => setFloorInput(e.target.value)}
-                    placeholder="Message owner or salesman..."
-                    className="flex-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-1.5 text-xs focus:border-[#8B1E3F] focus:outline-none"
-                />
-                <button
-                    type="submit"
-                    disabled={floorSending || !floorInput.trim()}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#8B1E3F] text-white disabled:opacity-50"
-                >
-                    <Send className="h-3.5 w-3.5" />
-                </button>
-            </form>
-        </div>
-    );
-
-    const renderCirclePane = () => (
-        <div className="flex min-h-0 flex-1 flex-col">
-            {/* Rooms Switcher: Group (3+ people) + 1-on-1 Side Chat */}
-            <div className="space-y-2 border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#141115]">
-                        Family Group &amp; 1-on-1 Side Chat
-                    </p>
-                    <div className="flex items-center gap-1.5">
-                        {activeRoom && (
-                            <button
-                                type="button"
-                                onClick={() => setInviteOpen((v) => !v)}
-                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold shadow-2xs transition ${
-                                    inviteOpen
-                                        ? 'bg-[#8B1E3F] text-white'
-                                        : 'bg-white text-[#141115] hover:bg-[#FDF7F8]'
-                                }`}
-                            >
-                                <Share2 className="h-3 w-3" /> {inviteOpen ? 'Hide Invite' : 'Invite / WhatsApp'}
-                            </button>
-                        )}
+                <div className="flex items-center gap-1">
+                    {canCircleChat && (
                         <button
                             type="button"
                             onClick={() => setCreatingRoom((v) => !v)}
-                            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] shadow-2xs hover:bg-[#FDF7F8]"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/15"
+                            title="New family or friend chat"
+                            aria-label="New chat room"
                         >
-                            <Plus className="h-3 w-3" /> New Room
+                            <Plus className="h-5 w-5" />
                         </button>
-                    </div>
+                    )}
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/15"
+                        aria-label="Close chats"
+                    >
+                        <X className="h-5 w-5" />
+                    </button>
                 </div>
+            </div>
 
-                {creatingRoom && (
-                    <form onSubmit={handleCreateRoom} className="flex flex-wrap gap-1.5 rounded-2xl bg-white p-2">
-                        <input
-                            type="text"
-                            required
-                            value={newRoomName}
-                            onChange={(e) => setNewRoomName(e.target.value)}
-                            placeholder="e.g. Didi Private or Cousins Group"
-                            className="min-w-[140px] flex-1 rounded-lg border border-[#DFD4C5] px-2.5 py-1 text-xs"
-                        />
-                        <select
-                            value={newRoomType}
-                            onChange={(e) => setNewRoomType(e.target.value as 'group' | 'direct')}
-                            className="rounded-lg border border-[#DFD4C5] px-2 py-1 text-xs"
-                        >
-                            <option value="group">Group (3+)</option>
-                            <option value="direct">1-on-1 Side</option>
-                        </select>
-                        <button
-                            type="submit"
-                            className="rounded-full bg-[#8B1E3F] px-3 py-1 text-xs font-bold text-white"
-                        >
-                            Add
-                        </button>
-                    </form>
+            {creatingRoom && (
+                <form
+                    onSubmit={handleCreateRoom}
+                    className="flex flex-wrap gap-2 border-b border-[#E5E7EB] bg-[#F0F2F5] p-3"
+                >
+                    <input
+                        type="text"
+                        required
+                        value={newRoomName}
+                        onChange={(e) => setNewRoomName(e.target.value)}
+                        placeholder="Chat name (e.g. Didi Private)"
+                        className="min-w-[140px] flex-1 rounded-full bg-white px-3.5 py-2 text-xs text-[#111B21] focus:outline-none"
+                    />
+                    <select
+                        value={newRoomType}
+                        onChange={(e) => setNewRoomType(e.target.value as 'group' | 'direct')}
+                        className="rounded-full bg-white px-3 py-2 text-xs text-[#111B21]"
+                    >
+                        <option value="group">Group</option>
+                        <option value="direct">1-on-1</option>
+                    </select>
+                    <button
+                        type="submit"
+                        className="rounded-full bg-[#075E54] px-4 py-2 text-xs font-bold text-white"
+                    >
+                        Create
+                    </button>
+                </form>
+            )}
+
+            {/* Simple WhatsApp Conversation List */}
+            <div className="flex-1 divide-y divide-[#F0F2F5] overflow-y-auto bg-white">
+                {canFloorChat && (
+                    <button
+                        type="button"
+                        onClick={openFloorThread}
+                        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-[#F5F6F6] active:bg-[#EBECEE]"
+                    >
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#8B1E3F] text-white">
+                            <Store className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-sm font-bold text-[#111B21]">
+                                    Showroom Owner / Staff
+                                </span>
+                                <span className="shrink-0 text-[11px] text-[#667781]">
+                                    {lastFloorMsg?.created_at ? formatChatClock(lastFloorMsg.created_at) : 'Live'}
+                                </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-[#667781]">
+                                {lastFloorMsg
+                                    ? `${lastFloorMsg.sender_label}: ${lastFloorMsg.body}`
+                                    : 'Ask for trial cabin, shades, or rack pieces'}
+                            </p>
+                        </div>
+                    </button>
                 )}
 
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-                    {rooms.map((room) => {
-                        const active = activeRoom?.id === room.id;
+                {canCircleChat &&
+                    rooms.map((room) => {
+                        const lastMsg = room.messages[room.messages.length - 1] ?? null;
                         return (
                             <button
                                 key={room.id}
                                 type="button"
-                                onClick={() => setSelectedRoomId(room.id)}
-                                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                                    active
-                                        ? 'bg-[#141115] text-white'
-                                        : 'border border-[#DFD4C5] bg-white text-[#4F474C] hover:border-[#8B1E3F]'
-                                }`}
+                                onClick={() => openCircleThread(room.id)}
+                                className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-[#F5F6F6] active:bg-[#EBECEE]"
                             >
-                                {room.room_type === 'group' ? (
-                                    <Users className="h-3 w-3" />
-                                ) : (
-                                    <Lock className="h-3 w-3" />
-                                )}
-                                {room.name}
+                                <div
+                                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white ${
+                                        room.room_type === 'group' ? 'bg-[#00A884]' : 'bg-[#3B4A54]'
+                                    }`}
+                                >
+                                    {room.room_type === 'group' ? (
+                                        <Users className="h-5 w-5" />
+                                    ) : (
+                                        <Lock className="h-5 w-5" />
+                                    )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="truncate text-sm font-bold text-[#111B21]">{room.name}</span>
+                                        <span className="shrink-0 text-[11px] text-[#667781]">
+                                            {lastMsg?.created_at ? formatChatClock(lastMsg.created_at) : ''}
+                                        </span>
+                                    </div>
+                                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                                        <p className="truncate text-xs text-[#667781]">
+                                            {lastMsg
+                                                ? `${lastMsg.sender_name}: ${lastMsg.body}`
+                                                : 'Tap to chat or send WhatsApp invite link'}
+                                        </p>
+                                        {room.participants.length > 0 && (
+                                            <span className="shrink-0 rounded-full bg-[#E7FCEB] px-2 py-0.5 text-[10px] font-bold text-[#008069]">
+                                                {room.participants.length}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
                             </button>
                         );
                     })}
-                </div>
 
-                {activeRoom && inviteOpen && (
-                    <div className="space-y-1.5 rounded-2xl border border-[#E7DED1] bg-white p-2 text-[10px]">
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <span className="font-semibold text-[#6B6168]">
-                                {activeRoom.room_type === 'group'
-                                    ? `Group room (${activeRoom.participants.length} guest(s))`
-                                    : 'Private 1-on-1 side room (isolated from group)'}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1.5">
+                {circleLoading && rooms.length === 0 && (
+                    <p className="px-4 py-6 text-center text-xs text-[#667781]">Loading chats…</p>
+                )}
+            </div>
+        </>
+    );
+
+    const renderThreadView = () => {
+        const isOwnerThread = effectiveTab === 'owner';
+        const threadTitle = isOwnerThread
+            ? 'Showroom Owner / Staff'
+            : activeRoom?.name || 'Family & Friends';
+        const threadSub = isOwnerThread
+            ? `Live · Selfies hidden from staff (${visit.customer_code})`
+            : activeRoom
+              ? activeRoom.participants.length > 0
+                  ? `${activeRoom.participants.length} joined · Private`
+                  : 'Private · Tap share to invite'
+              : '';
+
+        return (
+            <>
+                {/* ONE Single Clean WhatsApp Header */}
+                <div className="relative flex items-center justify-between gap-2 bg-[#075E54] px-2 py-2.5 text-white sm:px-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setScreen('list');
+                                setMenuOpen(false);
+                                setInviteOpen(false);
+                                setAttachOpen(false);
+                            }}
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-white/15"
+                            aria-label="Back to chats list"
+                        >
+                            <ArrowLeft className="h-5 w-5" />
+                        </button>
+                        <div
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white ${
+                                isOwnerThread
+                                    ? 'bg-[#8B1E3F]'
+                                    : activeRoom?.room_type === 'group'
+                                      ? 'bg-[#00A884]'
+                                      : 'bg-[#3B4A54]'
+                            }`}
+                        >
+                            {isOwnerThread ? (
+                                <Store className="h-4 w-4" />
+                            ) : activeRoom?.room_type === 'group' ? (
+                                <Users className="h-4 w-4" />
+                            ) : (
+                                <Lock className="h-4 w-4" />
+                            )}
+                        </div>
+                        <div className="min-w-0">
+                            <p className="truncate text-sm font-bold leading-tight">{threadTitle}</p>
+                            <p className="truncate text-[11px] text-white/75">{threadSub}</p>
+                        </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                        {!isOwnerThread && activeRoom && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setInviteOpen((v) => !v);
+                                    setMenuOpen(false);
+                                }}
+                                className={`inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15 ${
+                                    inviteOpen ? 'bg-white/20' : ''
+                                }`}
+                                title="Invite via WhatsApp or Link"
+                                aria-label="Invite via WhatsApp or Link"
+                            >
+                                <Share2 className="h-4 w-4" />
+                            </button>
+                        )}
+                        {!isOwnerThread && activeRoom && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setMenuOpen((v) => !v);
+                                    setInviteOpen(false);
+                                }}
+                                className={`inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15 ${
+                                    menuOpen ? 'bg-white/20' : ''
+                                }`}
+                                title="Summary, Compare & Voice Language"
+                                aria-label="Chat options"
+                            >
+                                <MoreVertical className="h-4 w-4" />
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15"
+                            aria-label="Close chat"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    {/* Clean WhatsApp 3-Dot Dropdown */}
+                    {menuOpen && !isOwnerThread && activeRoom && (
+                        <div className="absolute top-13 right-2 z-20 w-56 rounded-2xl border border-[#E5E7EB] bg-white py-1.5 text-xs text-[#111B21] shadow-xl">
+                            <button
+                                type="button"
+                                disabled={summarizing}
+                                onClick={() => void handleSummarize(activeRoom.id)}
+                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-[#F5F6F6]"
+                            >
+                                <Sparkles className="h-4 w-4 text-[#075E54]" />
+                                {summarizing ? 'Summarizing…' : 'AI Summary (This Room)'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={summarizing}
+                                onClick={() => void handleSummarize(undefined)}
+                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-[#F5F6F6]"
+                            >
+                                <Sparkles className="h-4 w-4 text-[#8B1E3F]" />
+                                AI Summary (All Rooms)
+                            </button>
+                            {sessionPreviews.length >= 2 && (
                                 <button
                                     type="button"
-                                    onClick={() => void copyInvite(activeRoom)}
-                                    className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-2.5 py-0.5 font-semibold text-[#141115] hover:border-[#8B1E3F]"
+                                    onClick={() => {
+                                        setComparingOpen(true);
+                                        setShareLookOpen(false);
+                                        setMenuOpen(false);
+                                    }}
+                                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-[#F5F6F6]"
                                 >
-                                    {copiedId === activeRoom.id ? (
-                                        <>
-                                            <Check className="h-3 w-3 text-emerald-700" /> Copied Link
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Copy className="h-3 w-3 text-[#8B1E3F]" /> Copy Invite Link
-                                        </>
-                                    )}
+                                    <Scale className="h-4 w-4 text-[#075E54]" />
+                                    Compare A vs B Poll
                                 </button>
-                                <a
-                                    target="_blank"
-                                    rel="noopener"
-                                    href={activeRoom.invite_url}
-                                    className="inline-flex items-center gap-1 rounded-full bg-[#141115] px-2.5 py-0.5 font-semibold text-white hover:bg-[#332C28]"
-                                    title="Open this link in a new tab to see what the other person sees"
-                                >
-                                    <ExternalLink className="h-3 w-3" /> Open Guest View
-                                </a>
-                                <a
-                                    target="_blank"
-                                    rel="noopener"
-                                    href={
-                                        'https://wa.me/?text=' +
-                                        encodeURIComponent(
-                                            `Join my ${activeRoom.name} chat for ${shop.name}:\n${activeRoom.invite_url}`,
-                                        )
-                                    }
-                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2.5 py-0.5 font-semibold text-white"
-                                >
-                                    <Share2 className="h-3 w-3" /> WhatsApp
-                                </a>
+                            )}
+                            <div className="my-1 border-t border-[#F0F2F5] px-4 py-2">
+                                <label className="block text-[10px] font-bold uppercase text-[#667781]">
+                                    Voice Language
+                                    <select
+                                        value={voiceLocale}
+                                        onChange={(e) => setVoiceLocale(e.target.value as typeof voiceLocale)}
+                                        className="mt-1 w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-1 text-xs font-semibold text-[#111B21]"
+                                    >
+                                        <option value="hi">Hindi</option>
+                                        <option value="en">English</option>
+                                        <option value="ta">Tamil</option>
+                                        <option value="te">Telugu</option>
+                                        <option value="gu">Gujarati</option>
+                                        <option value="mr">Marathi</option>
+                                        <option value="bn">Bengali</option>
+                                    </select>
+                                </label>
                             </div>
+                        </div>
+                    )}
+                </div>
+
+                {/* Invite Bar (Only shown when Share icon tapped) */}
+                {!isOwnerThread && activeRoom && inviteOpen && (
+                    <div className="space-y-2 border-b border-[#E5E7EB] bg-white px-3.5 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => void copyInvite(activeRoom)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#D1D7DB] bg-[#F8F9FA] px-3 py-1 text-[11px] font-bold text-[#111B21]"
+                            >
+                                {copiedId === activeRoom.id ? (
+                                    <Check className="h-3.5 w-3.5 text-emerald-700" />
+                                ) : (
+                                    <Copy className="h-3.5 w-3.5 text-[#075E54]" />
+                                )}
+                                {copiedId === activeRoom.id ? 'Copied' : 'Copy Link'}
+                            </button>
+                            <a
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                href={
+                                    'https://wa.me/?text=' +
+                                    encodeURIComponent(
+                                        `Join my "${activeRoom.name}" chat for ${shop.name}:\n${activeRoom.invite_url}`,
+                                    )
+                                }
+                                className="inline-flex items-center gap-1 rounded-full bg-[#25D366] px-3 py-1 text-[11px] font-bold text-white"
+                            >
+                                <Share2 className="h-3.5 w-3.5" /> WhatsApp
+                            </a>
+                            <a
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                href={activeRoom.invite_url}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#111B21] px-3 py-1 text-[11px] font-semibold text-white"
+                            >
+                                <ExternalLink className="h-3 w-3" /> Guest Link
+                            </a>
                         </div>
                         <input
                             ref={inviteInputRef}
@@ -861,249 +989,269 @@ export default function ShowroomChatDock({
                             onFocus={(e) => e.target.select()}
                             onClick={(e) => e.currentTarget.select()}
                             aria-label="Private room invite URL"
-                            className="w-full rounded-lg border border-[#E7DED1] bg-[#FAF7F2] px-2 py-1 font-mono text-[10px] text-[#4F474C] focus:border-[#8B1E3F] focus:outline-none"
+                            className="w-full rounded-lg border border-[#E5E7EB] bg-[#F8F9FA] px-2.5 py-1 font-mono text-[10px] text-[#54656F] focus:outline-none"
                         />
                         {activeRoom.participants.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-800">
-                                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" /> Active:
-                                </span>
-                                <VoterAvatarChips
-                                    voters={activeRoom.participants}
-                                    currentViewerName={viewerName}
-                                    compact
-                                />
-                            </div>
+                            <VoterAvatarChips
+                                voters={activeRoom.participants}
+                                currentViewerName={viewerName}
+                                compact
+                            />
                         )}
                     </div>
                 )}
 
-                {circleLoading && rooms.length === 0 && (
-                    <p className="text-[11px] text-[#6B6168]">Loading your family &amp; 1-on-1 rooms…</p>
-                )}
-
                 {circleError && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
+                    <div className="flex items-center justify-between gap-2 bg-red-50 px-3 py-1.5 text-[11px] text-red-700">
                         <span>{circleError}</span>
                         <button
                             type="button"
                             onClick={() => void syncAll()}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2 py-0.5 font-semibold text-red-700 shadow-2xs"
+                            className="inline-flex items-center gap-1 font-bold"
                         >
                             <RefreshCw className="h-3 w-3" /> Retry
                         </button>
                     </div>
                 )}
-            </div>
 
-            {/* Circle Chat Messages */}
-            <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#F8F4EE] p-3">
-                {!activeRoom || activeRoom.messages.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[#D8CBB9] bg-white/80 p-4 text-center text-xs text-[#6B6168]">
-                        <p className="font-semibold text-[#141115]">No messages in {activeRoom?.name || 'this room'} yet</p>
-                        <p className="mt-1">
-                            Copy the invite link above for 3 family members (Group) or 1 friend (Side Chat) — they join in
-                            one tap with zero login.
-                        </p>
-                    </div>
-                ) : (
-                    activeRoom.messages.map((msg) => (
-                        <div
-                            key={msg.id}
-                            className={`flex flex-col ${msg.sender_type === 'customer' ? 'items-end' : 'items-start'}`}
-                        >
+                {/* Spacious WhatsApp Message Feed */}
+                <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#EFEAE2] px-3 py-3">
+                    {isOwnerThread ? (
+                        floorMessages.length === 0 ? (
+                            <p className="py-12 text-center text-xs text-[#54656F]">
+                                Message the showroom owner or salesman for help pulling outfits or shades.
+                            </p>
+                        ) : (
+                            floorMessages.map((msg) => (
+                                <div
+                                    key={msg.id}
+                                    className={`flex flex-col ${
+                                        msg.sender_type === 'customer' ? 'items-end' : 'items-start'
+                                    }`}
+                                >
+                                    <div
+                                        className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs text-[#111B21] shadow-2xs ${
+                                            msg.sender_type === 'customer'
+                                                ? 'rounded-tr-xs bg-[#D9FDD3]'
+                                                : 'rounded-tl-xs bg-white'
+                                        }`}
+                                    >
+                                        <div className="mb-0.5 flex items-center justify-between gap-3">
+                                            <span className="text-[10px] font-bold text-[#075E54]">
+                                                {msg.sender_label}
+                                            </span>
+                                            {msg.created_at && (
+                                                <span className="text-[9px] text-[#667781]">
+                                                    {formatChatClock(msg.created_at)}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
+                                        {msg.product && (
+                                            <ChatMediaCard
+                                                product={msg.product}
+                                                compact
+                                                actions={
+                                                    onToggleProduct ? (
+                                                        <div className="flex gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    void onToggleProduct(msg.product!.code, 'like')
+                                                                }
+                                                                className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#8B1E3F] shadow-2xs"
+                                                            >
+                                                                {visit.liked_codes.includes(msg.product.code)
+                                                                    ? '♥ Liked'
+                                                                    : '♡ Like'}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    void onToggleProduct(msg.product!.code, 'cart')
+                                                                }
+                                                                className="rounded-full bg-[#111B21] px-2.5 py-0.5 text-[10px] font-semibold text-white"
+                                                            >
+                                                                {visit.cart_codes.includes(msg.product.code)
+                                                                    ? '✓ In Cart'
+                                                                    : '+ Cart'}
+                                                            </button>
+                                                        </div>
+                                                    ) : null
+                                                }
+                                            />
+                                        )}
+                                    </div>
+                                </div>
+                            ))
+                        )
+                    ) : !activeRoom || activeRoom.messages.length === 0 ? (
+                        <div className="mx-auto my-8 max-w-xs rounded-2xl bg-white/90 p-4 text-center text-xs text-[#54656F] shadow-2xs">
+                            <p className="font-bold text-[#111B21]">Say hi in {activeRoom?.name || 'your chat'}!</p>
+                            <p className="mt-1">
+                                Tap the share icon at the top to send your private WhatsApp invite link.
+                            </p>
+                        </div>
+                    ) : (
+                        activeRoom.messages.map((msg) => (
                             <div
-                                className={`max-w-[88%] rounded-2xl px-3 py-2 text-xs shadow-xs ${
-                                    msg.sender_type === 'customer'
-                                        ? 'bg-[#8B1E3F] text-white'
-                                        : 'border border-[#E7DED1] bg-white text-[#141115]'
+                                key={msg.id}
+                                className={`flex flex-col ${
+                                    msg.sender_type === 'customer' ? 'items-end' : 'items-start'
                                 }`}
                             >
-                                <div className="mb-0.5 flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-[10px] font-bold opacity-85">{msg.sender_name}</span>
-                                        {msg.vote_value && (
-                                            <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#141115]">
-                                                {msg.vote_value}
+                                <div
+                                    className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs text-[#111B21] shadow-2xs ${
+                                        msg.sender_type === 'customer'
+                                            ? 'rounded-tr-xs bg-[#D9FDD3]'
+                                            : 'rounded-tl-xs bg-white'
+                                    }`}
+                                >
+                                    <div className="mb-0.5 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5">
+                                            <span className="text-[10px] font-bold text-[#075E54]">
+                                                {msg.sender_name}
                                             </span>
-                                        )}
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                        {msg.created_at && (
-                                            <span className="text-[9px] opacity-65">
-                                                {formatChatClock(msg.created_at)}
-                                            </span>
-                                        )}
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                setReplyTarget({
-                                                    sender: msg.sender_name,
-                                                    snippet: (msg.body || 'Shared look').slice(0, 48),
-                                                })
-                                            }
-                                            className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold opacity-75 hover:bg-black/10 hover:opacity-100"
-                                            title={`Reply to ${msg.sender_name}`}
-                                        >
-                                            <CornerUpLeft className="h-2.5 w-2.5" /> Reply
-                                        </button>
-                                    </div>
-                                </div>
-                                <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
-
-                                {msg.audio_url && (
-                                    <div className="mt-2 space-y-1 rounded-xl bg-black/5 p-2 text-[11px]">
-                                        <audio controls src={msg.audio_url} className="h-8 w-full max-w-[230px]" />
-                                        {msg.transcript && (
-                                            <p className="opacity-85">
-                                                <strong>Transcript ({msg.audio_locale || 'auto'}):</strong>{' '}
-                                                {msg.transcript}
-                                            </p>
-                                        )}
-                                        {msg.translated_text && msg.translated_text !== msg.transcript && (
-                                            <p className="opacity-85">
-                                                <strong>Translated:</strong> {msg.translated_text}
-                                            </p>
-                                        )}
-                                    </div>
-                                )}
-
-                                {msg.comparison_items && msg.comparison_items.length > 0 && (
-                                    <GraphicalComparisonCards
-                                        options={msg.comparison_items}
-                                        votesMap={msg.comparison_votes}
-                                        currentViewerName={viewerName}
-                                        onVoteOption={(idx) => void voteComparisonOption(msg.id, idx)}
-                                        compact
-                                    />
-                                )}
-
-                                {(msg.preview_image_url || msg.product) && (
-                                    <ChatMediaCard
-                                        previewImageUrl={msg.preview_image_url}
-                                        product={msg.product}
-                                        compact={!expandedView}
-                                    />
-                                )}
-
-                                {/* Interactive Reactions */}
-                                <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                                    {QUICK_EMOJIS.map((em) => {
-                                        const count = msg.reactions?.[em] ?? 0;
-                                        const reactors = msg.reaction_voters?.[em] ?? [];
-                                        return (
+                                            {msg.vote_value && (
+                                                <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#111B21]">
+                                                    {msg.vote_value}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            {msg.created_at && (
+                                                <span className="text-[9px] text-[#667781]">
+                                                    {formatChatClock(msg.created_at)}
+                                                </span>
+                                            )}
                                             <button
-                                                key={em}
                                                 type="button"
-                                                title={
-                                                    reactors.length > 0
-                                                        ? `${em} by ${reactors.join(', ')}`
-                                                        : `React with ${em}`
+                                                onClick={() =>
+                                                    setReplyTarget({
+                                                        sender: msg.sender_name,
+                                                        snippet: (msg.body || 'Shared look').slice(0, 48),
+                                                    })
                                                 }
-                                                onClick={() => void handleReact(msg.id, em)}
-                                                className={`rounded-full px-1.5 py-0.5 text-[10px] transition ${
-                                                    msg.sender_type === 'customer'
-                                                        ? 'bg-white/15 text-white hover:bg-white/25'
-                                                        : 'bg-[#FAF7F2] text-[#4F474C] hover:bg-[#EFE6D8]'
-                                                }`}
+                                                className="inline-flex items-center gap-0.5 rounded-full px-1 text-[9px] font-semibold text-[#54656F] hover:text-[#111B21]"
                                             >
-                                                {em} {count > 0 ? count : ''}
-                                                {reactors.length > 0 && (
-                                                    <span className="ml-1 text-[9px] opacity-80">
-                                                        ({reactors.slice(0, 2).join(', ')}
-                                                        {reactors.length > 2 ? ` +${reactors.length - 2}` : ''})
-                                                    </span>
-                                                )}
+                                                <CornerUpLeft className="h-2.5 w-2.5" />
                                             </button>
-                                        );
-                                    })}
+                                        </div>
+                                    </div>
+                                    <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
+
+                                    {msg.audio_url && (
+                                        <div className="mt-2 space-y-1 rounded-xl bg-black/5 p-2 text-[11px]">
+                                            <audio controls src={msg.audio_url} className="h-8 w-full max-w-[230px]" />
+                                            {msg.transcript && (
+                                                <p>
+                                                    <strong>Transcript:</strong> {msg.transcript}
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {msg.comparison_items && msg.comparison_items.length > 0 && (
+                                        <GraphicalComparisonCards
+                                            options={msg.comparison_items}
+                                            votesMap={msg.comparison_votes}
+                                            currentViewerName={viewerName}
+                                            onVoteOption={(idx) => void voteComparisonOption(msg.id, idx)}
+                                            compact
+                                        />
+                                    )}
+
+                                    {(msg.preview_image_url || msg.product) && (
+                                        <ChatMediaCard
+                                            previewImageUrl={msg.preview_image_url}
+                                            product={msg.product}
+                                            compact
+                                        />
+                                    )}
+
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                        {QUICK_EMOJIS.map((em) => {
+                                            const count = msg.reactions?.[em] ?? 0;
+                                            const reactors = msg.reaction_voters?.[em] ?? [];
+                                            return (
+                                                <button
+                                                    key={em}
+                                                    type="button"
+                                                    onClick={() => void handleReact(msg.id, em)}
+                                                    className="rounded-full bg-black/5 px-1.5 py-0.5 text-[10px] text-[#111B21] hover:bg-black/10"
+                                                >
+                                                    {em} {count > 0 ? count : ''}
+                                                    {reactors.length > 0 && (
+                                                        <span className="ml-0.5 text-[9px] text-[#54656F]">
+                                                            ({reactors.slice(0, 2).join(', ')})
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    ))
-                )}
-
-                {/* Live Graphical Room Vote Tally (Instant Real-Time Scoreboard) */}
-                {activeRoom?.vote_breakdown &&
-                    ((activeRoom.vote_breakdown.total_explicit_votes ?? 0) > 0 ||
-                        (activeRoom.vote_breakdown.total_comparison_votes ?? 0) > 0) && (
-                        <GraphicalVerdictChart
-                            title={`Live Votes in ${activeRoom.name}`}
-                            explicitVotes={activeRoom.vote_breakdown.explicit_votes}
-                            votersByVote={activeRoom.vote_breakdown.voters_by_vote}
-                            comparisonPolls={activeRoom.vote_breakdown.comparison_polls}
-                            currentViewerName={viewerName}
-                            compact
-                        />
+                        ))
                     )}
 
-                {/* Latest AI Summary Card with Graphical Vote & Voter Breakdown */}
-                {summaries.length > 0 && (
-                    <div className="space-y-2 rounded-2xl border border-[#D4AF37]/45 bg-[#FFFDF7] p-3 text-xs shadow-2xs">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1 font-bold text-[#8B1E3F]">
-                                <Sparkles className="h-3.5 w-3.5" /> AI Summary · {summaries[0].room_name}
-                            </span>
+                    {/* Live Votes Card when room has votes */}
+                    {!isOwnerThread &&
+                        activeRoom?.vote_breakdown &&
+                        ((activeRoom.vote_breakdown.total_explicit_votes ?? 0) > 0 ||
+                            (activeRoom.vote_breakdown.total_comparison_votes ?? 0) > 0) && (
+                            <GraphicalVerdictChart
+                                title={`Live Votes in ${activeRoom.name}`}
+                                explicitVotes={activeRoom.vote_breakdown.explicit_votes}
+                                votersByVote={activeRoom.vote_breakdown.voters_by_vote}
+                                comparisonPolls={activeRoom.vote_breakdown.comparison_polls}
+                                currentViewerName={viewerName}
+                                compact
+                            />
+                        )}
+
+                    {/* Latest AI Summary (Compact dismissible card when triggered) */}
+                    {!isOwnerThread && summaryOpen && summaries.length > 0 && (
+                        <div className="space-y-2 rounded-2xl border border-[#D4AF37]/50 bg-[#FFFDF7] p-3 text-xs shadow-xs">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1 font-bold text-[#8B1E3F]">
+                                    <Sparkles className="h-3.5 w-3.5" /> AI Summary · {summaries[0].room_name}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setSummaryOpen(false)}
+                                    className="text-[11px] font-bold text-[#54656F]"
+                                >
+                                    Close
+                                </button>
+                            </div>
+                            <p className="leading-relaxed text-[#111B21]">{summaries[0].summary_text}</p>
+                            <GraphicalVerdictChart
+                                title="Summary Votes & Who Voted"
+                                explicitVotes={summaries[0].explicit_votes}
+                                votersByVote={summaries[0].voters_by_vote}
+                                comparisonPolls={summaries[0].comparison_polls}
+                                currentViewerName={viewerName}
+                            />
+                        </div>
+                    )}
+
+                    {isOwnerThread ? <div ref={floorEndRef} /> : <div ref={circleEndRef} />}
+                </div>
+
+                {/* On-demand Attachment / Tools Tray (+ button above composer) */}
+                {!isOwnerThread && shareLookOpen && (
+                    <div className="space-y-2 border-t border-[#E5E7EB] bg-white p-2.5 text-xs">
+                        <div className="flex items-center justify-between">
+                            <span className="font-bold text-[#075E54]">Tap Look to Send</span>
                             <button
                                 type="button"
-                                disabled={summarizing}
-                                onClick={() =>
-                                    void handleSummarize(
-                                        summaries[0].scope_type === 'single_room'
-                                            ? (summaries[0].room_id ?? activeRoom?.id)
-                                            : undefined,
-                                    )
-                                }
-                                className="inline-flex items-center gap-1 rounded-full bg-[#F5EBD6] px-2 py-0.5 text-[10px] font-bold text-[#6F5010] hover:bg-[#EAD8B1]"
+                                onClick={() => setShareLookOpen(false)}
+                                className="text-[11px] font-semibold text-[#54656F]"
                             >
-                                <RefreshCw className="h-2.5 w-2.5" /> Refresh
+                                Close
                             </button>
                         </div>
-                        <p className="leading-relaxed text-[#24201F]">{summaries[0].summary_text}</p>
-
-                        <GraphicalVerdictChart
-                            title="Summary Votes & Who Voted"
-                            explicitVotes={summaries[0].explicit_votes}
-                            votersByVote={summaries[0].voters_by_vote}
-                            comparisonPolls={summaries[0].comparison_polls}
-                            currentViewerName={viewerName}
-                        />
-
-                        {summaries[0].highlights && summaries[0].highlights.length > 0 && (
-                            <div className="space-y-1 rounded-xl border border-[#EFE5D2] bg-white p-2 text-[11px] text-[#3F383C]">
-                                <p className="text-[10px] font-bold uppercase text-[#8B1E3F]">Key Highlights</p>
-                                {summaries[0].highlights.slice(0, 4).map((hl, idx) => (
-                                    <p key={idx} className="leading-snug">
-                                        • {hl}
-                                    </p>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                )}
-                <div ref={circleEndRef} />
-            </div>
-
-            {/* 1-Tap Share Any Session Try-On Look Drawer */}
-            {shareLookOpen && (
-                <div className="space-y-2 border-t border-[#E7DED1] bg-[#FAF7F2] p-2.5 text-xs">
-                    <div className="flex items-center justify-between">
-                        <span className="font-bold text-[#8B1E3F]">
-                            Tap a Generated Try-On Look to Share in {activeRoom?.name}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => setShareLookOpen(false)}
-                            className="text-[11px] font-semibold text-[#6B6168]"
-                        >
-                            Close
-                        </button>
-                    </div>
-                    {sessionPreviews.length === 0 ? (
-                        <p className="text-[11px] text-[#6B6168]">
-                            Generate an AI try-on look first — it will appear here for 1-tap sharing into any room.
-                        </p>
-                    ) : (
                         <div className="flex gap-2 overflow-x-auto pb-1">
                             {sessionPreviews.map((sp) => (
                                 <button
@@ -1117,395 +1265,276 @@ export default function ShowroomChatDock({
                                             { productCode: sp.product_code, previewId: sp.id },
                                         )
                                     }
-                                    className="w-24 shrink-0 overflow-hidden rounded-xl border border-[#E7DED1] bg-white p-1 text-left transition hover:border-[#8B1E3F]"
+                                    className="w-20 shrink-0 overflow-hidden rounded-xl border border-[#E5E7EB] bg-white p-1 text-left"
                                 >
                                     <img
                                         src={sp.image_url}
                                         alt={sp.product_name}
-                                        className="h-16 w-full rounded-lg bg-[#161013] object-contain"
+                                        className="h-14 w-full rounded-lg bg-[#111B21] object-contain"
                                     />
-                                    <p className="mt-1 truncate text-[10px] font-bold text-[#141115]">
-                                        {sp.product_code}
-                                    </p>
-                                    <p className="truncate text-[9px] text-[#8B1E3F]">Tap to send</p>
+                                    <p className="mt-1 truncate text-[10px] font-bold">{sp.product_code}</p>
                                 </button>
                             ))}
                         </div>
-                    )}
-                </div>
-            )}
-
-            {/* AI Summarize + Compare Looks Action Bar */}
-            {comparingOpen && (
-                <form
-                    onSubmit={sendComparisonPoll}
-                    className="space-y-2 border-t border-[#E7DED1] bg-[#FAF7F2] p-2.5 text-xs"
-                >
-                    <div className="flex items-center justify-between">
-                        <span className="font-bold text-[#8B1E3F]">
-                            Pick 2–4 Completed AI Try-On Looks to Compare
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => setComparingOpen(false)}
-                            className="text-[11px] font-semibold text-[#6B6168]"
-                        >
-                            Close
-                        </button>
                     </div>
-                    {sessionPreviews.length < 2 ? (
-                        <p className="text-[11px] text-[#6B6168]">
-                            Generate at least 2 AI try-on looks in this session first to send an A-vs-B comparison poll.
-                        </p>
-                    ) : (
-                        <>
-                            <div className="flex gap-2 overflow-x-auto pb-1">
-                                {sessionPreviews.map((sp) => {
-                                    const checked = selectedCompareIds.includes(sp.id);
-                                    return (
+                )}
+
+                {!isOwnerThread && comparingOpen && (
+                    <form
+                        onSubmit={sendComparisonPoll}
+                        className="space-y-2 border-t border-[#E5E7EB] bg-white p-2.5 text-xs"
+                    >
+                        <div className="flex items-center justify-between">
+                            <span className="font-bold text-[#075E54]">Pick 2–4 Looks to Compare</span>
+                            <button
+                                type="button"
+                                onClick={() => setComparingOpen(false)}
+                                className="text-[11px] font-semibold text-[#54656F]"
+                            >
+                                Close
+                            </button>
+                        </div>
+                        <div className="flex gap-2 overflow-x-auto pb-1">
+                            {sessionPreviews.map((sp) => {
+                                const checked = selectedCompareIds.includes(sp.id);
+                                return (
+                                    <button
+                                        key={sp.id}
+                                        type="button"
+                                        onClick={() =>
+                                            setSelectedCompareIds((prev) =>
+                                                prev.includes(sp.id)
+                                                    ? prev.filter((x) => x !== sp.id)
+                                                    : prev.length < 4
+                                                      ? [...prev, sp.id]
+                                                      : prev,
+                                            )
+                                        }
+                                        className={`w-20 shrink-0 overflow-hidden rounded-xl border p-1 text-left ${
+                                            checked ? 'border-[#075E54] ring-2 ring-[#075E54]' : 'border-[#E5E7EB]'
+                                        }`}
+                                    >
+                                        <img
+                                            src={sp.image_url}
+                                            alt={sp.product_name}
+                                            className="h-14 w-full rounded-lg bg-[#111B21] object-contain"
+                                        />
+                                        <p className="mt-1 truncate text-[10px] font-bold">{sp.product_code}</p>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <div className="flex gap-2">
+                            <input
+                                type="text"
+                                value={compareTitle}
+                                onChange={(e) => setCompareTitle(e.target.value)}
+                                placeholder="Poll question (e.g. Option A or B?)"
+                                className="flex-1 rounded-full border border-[#D1D7DB] px-3 py-1 text-[11px]"
+                            />
+                            <button
+                                type="submit"
+                                disabled={circleSending || selectedCompareIds.length < 2}
+                                className="rounded-full bg-[#075E54] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                            >
+                                Send ({selectedCompareIds.length})
+                            </button>
+                        </div>
+                    </form>
+                )}
+
+                {attachOpen && (
+                    <div className="space-y-2 border-t border-[#E5E7EB] bg-white px-3 py-2.5 text-xs">
+                        <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-[#54656F]">Quick Actions</span>
+                            <button
+                                type="button"
+                                onClick={() => setAttachOpen(false)}
+                                className="text-[11px] font-semibold text-[#54656F]"
+                            >
+                                Close
+                            </button>
+                        </div>
+                        {isOwnerThread ? (
+                            <div className="flex flex-wrap gap-1.5">
+                                {(currentProduct
+                                    ? [
+                                          `Please bring ${currentProduct.code} to trial room`,
+                                          'Can you approve the uploaded photo?',
+                                          'Any similar shades in stock?',
+                                      ]
+                                    : ['Please bring my cart items', 'Any darker shades?', 'Ready for trial room']
+                                ).map((chip) => (
+                                    <button
+                                        key={chip}
+                                        type="button"
+                                        onClick={() => void sendFloorMessage(chip)}
+                                        className="rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1 text-[11px] font-semibold text-[#111B21]"
+                                    >
+                                        {chip}
+                                    </button>
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="space-y-2">
+                                <div className="flex flex-wrap gap-1.5">
+                                    {(
+                                        [
+                                            { key: 'love' as const, label: '❤️ Love' },
+                                            { key: 'like' as const, label: '👍 Like' },
+                                            { key: 'maybe' as const, label: '🤔 Maybe' },
+                                            { key: 'no' as const, label: '👎 Pass' },
+                                        ]
+                                    ).map((v) => (
                                         <button
-                                            key={sp.id}
+                                            key={v.key}
                                             type="button"
+                                            disabled={circleSending}
+                                            onClick={() => void sendCircleQuickVote(v.key)}
+                                            className="rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1 text-[11px] font-semibold text-[#111B21]"
+                                        >
+                                            {v.label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {sessionPreviews.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setShareLookOpen(true);
+                                                setComparingOpen(false);
+                                                setAttachOpen(false);
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded-full bg-[#E7FCEB] px-3 py-1 text-[11px] font-bold text-[#008069]"
+                                        >
+                                            <ImagePlus className="h-3.5 w-3.5" /> Share Look ({sessionPreviews.length})
+                                        </button>
+                                    )}
+                                    {sessionPreviews.length >= 2 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setComparingOpen(true);
+                                                setShareLookOpen(false);
+                                                setAttachOpen(false);
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded-full bg-[#F0F2F5] px-3 py-1 text-[11px] font-bold text-[#111B21]"
+                                        >
+                                            <Scale className="h-3.5 w-3.5" /> Compare Looks
+                                        </button>
+                                    )}
+                                    {currentProduct && (
+                                        <button
+                                            type="button"
+                                            disabled={circleSending}
                                             onClick={() =>
-                                                setSelectedCompareIds((prev) =>
-                                                    prev.includes(sp.id)
-                                                        ? prev.filter((x) => x !== sp.id)
-                                                        : prev.length < 4
-                                                          ? [...prev, sp.id]
-                                                          : prev,
+                                                void sendCircleMessage(
+                                                    `What do you think of ${currentProduct.name} (${currentProduct.code})?`,
+                                                    true,
                                                 )
                                             }
-                                            className={`w-24 shrink-0 overflow-hidden rounded-xl border p-1 text-left ${
-                                                checked
-                                                    ? 'border-[#8B1E3F] bg-[#FDF7F8] ring-2 ring-[#8B1E3F]'
-                                                    : 'border-[#E7DED1] bg-white'
-                                            }`}
+                                            className="inline-flex items-center gap-1 rounded-full bg-[#F0F2F5] px-3 py-1 text-[11px] font-bold text-[#111B21]"
                                         >
-                                            <img
-                                                src={sp.image_url}
-                                                alt={sp.product_name}
-                                                className="h-16 w-full rounded-lg bg-[#161013] object-contain"
-                                            />
-                                            <p className="mt-1 truncate text-[10px] font-bold">{sp.product_code}</p>
+                                            <Share2 className="h-3.5 w-3.5" /> Drop Current Outfit
                                         </button>
-                                    );
-                                })}
+                                    )}
+                                </div>
                             </div>
-                            <div className="flex gap-2">
-                                <input
-                                    type="text"
-                                    value={compareTitle}
-                                    onChange={(e) => setCompareTitle(e.target.value)}
-                                    placeholder="Poll question (e.g. Haldi look A or B?)"
-                                    className="flex-1 rounded-lg border border-[#DFD4C5] bg-white px-2.5 py-1 text-[11px]"
-                                />
-                                <button
-                                    type="submit"
-                                    disabled={circleSending || selectedCompareIds.length < 2}
-                                    className="rounded-full bg-[#8B1E3F] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
-                                >
-                                    Send Poll ({selectedCompareIds.length})
-                                </button>
-                            </div>
-                        </>
-                    )}
-                </form>
-            )}
+                        )}
+                    </div>
+                )}
 
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1E8DB] bg-white px-3 py-1.5">
-                {activeRoom && (
-                    <button
-                        type="button"
-                        disabled={summarizing}
-                        onClick={() => void handleSummarize(activeRoom.id)}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#F5EBD6] px-2.5 py-1 text-[10px] font-bold text-[#6F5010] hover:bg-[#EAD8B1] disabled:opacity-50"
-                    >
-                        <Sparkles className="h-3 w-3" />
-                        {summarizing ? 'Summarizing…' : `Summarize ${activeRoom.name}`}
-                    </button>
-                )}
-                <button
-                    type="button"
-                    disabled={summarizing}
-                    onClick={() => void handleSummarize(undefined)}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F] disabled:opacity-50"
-                >
-                    <Sparkles className="h-3 w-3 text-[#8B1E3F]" />
-                    All Opinions
-                </button>
-                {activeRoom && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setComparingOpen((v) => !v);
-                            setShareLookOpen(false);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F]"
-                    >
-                        <Scale className="h-3 w-3 text-[#8B1E3F]" />
-                        Compare A vs B
-                    </button>
-                )}
-                {activeRoom && sessionPreviews.length > 0 && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setShareLookOpen((v) => !v);
-                            setComparingOpen(false);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] hover:border-[#8B1E3F]"
-                    >
-                        <ImagePlus className="h-3 w-3" />
-                        Share Look ({sessionPreviews.length})
-                    </button>
-                )}
-                {currentProduct && activeRoom && (
-                    <button
-                        type="button"
-                        disabled={circleSending}
-                        onClick={() =>
-                            void sendCircleMessage(
-                                `What do you think of ${currentProduct.name} (${currentProduct.code})?`,
-                                true,
-                            )
-                        }
-                        className="ml-auto inline-flex items-center gap-1 rounded-full bg-[#FDF7F8] px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] hover:bg-[#F7EBEF]"
-                    >
-                        <Share2 className="h-3 w-3" /> Drop Outfit Here
-                    </button>
-                )}
-            </div>
-
-            {/* Quick Interactive Conversation Starters */}
-            {activeRoom && (
-                <div className="hidden gap-1.5 overflow-x-auto border-t border-[#F4EDE2] bg-[#FCF9F4] px-3 py-1.5 sm:flex">
-                    {[
-                        '👀 Which shade suits me better?',
-                        '💍 Good for wedding / reception?',
-                        '💰 Is this worth the price?',
-                        '✨ Check the zari border & zoom in!',
-                    ].map((prompt) => (
-                        <button
-                            key={prompt}
-                            type="button"
-                            disabled={circleSending}
-                            onClick={() => void sendCircleMessage(prompt, false)}
-                            className="shrink-0 rounded-full border border-[#E6DCD0] bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#4F474C] hover:border-[#8B1E3F] hover:text-[#8B1E3F]"
-                        >
-                            {prompt}
-                        </button>
-                    ))}
-                </div>
-            )}
-
-            <div className="space-y-1.5 border-t border-[#E7DED1] bg-white p-2 sm:p-2.5">
-                {replyTarget && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E7DED1] bg-[#FAF7F2] px-2.5 py-1 text-[10px]">
-                        <span className="truncate text-[#4F474C]">
-                            <strong className="text-[#8B1E3F]">Replying to {replyTarget.sender}:</strong>{' '}
+                {replyTarget && !isOwnerThread && (
+                    <div className="flex items-center justify-between gap-2 border-t border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1.5 text-[11px]">
+                        <span className="truncate text-[#54656F]">
+                            <strong className="text-[#075E54]">Replying to {replyTarget.sender}:</strong>{' '}
                             {replyTarget.snippet}
                         </span>
                         <button
                             type="button"
                             onClick={() => setReplyTarget(null)}
-                            className="font-bold text-[#6B6168] hover:text-[#141115]"
+                            className="font-bold text-[#54656F]"
                         >
                             ✕
                         </button>
                     </div>
                 )}
-                {/* 1-Tap Quick Vote Strip (Single Compact Row on Mobile) */}
-                {activeRoom && (
-                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-                        <span className="shrink-0 text-[10px] font-bold text-[#6B6168]">Vote:</span>
-                        {(
-                            [
-                                { key: 'love' as const, label: '❤️ Love' },
-                                { key: 'like' as const, label: '👍 Like' },
-                                { key: 'maybe' as const, label: '🤔 Maybe' },
-                                { key: 'no' as const, label: '👎 Pass' },
-                            ]
-                        ).map((v) => (
-                            <button
-                                key={v.key}
-                                type="button"
-                                disabled={circleSending}
-                                onClick={() => void sendCircleQuickVote(v.key)}
-                                className="shrink-0 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-0.5 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F] hover:bg-[#FDF7F8] disabled:opacity-50"
-                            >
-                                {v.label}
-                            </button>
-                        ))}
-                    </div>
-                )}
-                <div className="flex items-center gap-1.5 overflow-x-auto">
-                    <select
-                        value={voiceLocale}
-                        onChange={(e) => setVoiceLocale(e.target.value as typeof voiceLocale)}
-                        aria-label="Voice note language"
-                        className="rounded-lg border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-1 text-[10px] font-semibold"
-                    >
-                        <option value="hi">Hindi Voice</option>
-                        <option value="en">English Voice</option>
-                        <option value="ta">Tamil Voice</option>
-                        <option value="te">Telugu Voice</option>
-                        <option value="gu">Gujarati Voice</option>
-                        <option value="mr">Marathi Voice</option>
-                        <option value="bn">Bengali Voice</option>
-                    </select>
-                    <VoiceRecorder
-                        onSendVoice={(blob, secs) => void sendCircleVoice(blob, secs)}
-                        disabled={circleSending || !activeRoom}
-                        label="Record Voice"
-                    />
-                </div>
+
+                {/* ONE Single Clean WhatsApp Composer Bar */}
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
-                        void sendCircleMessage(circleInput, false);
+                        if (isOwnerThread) {
+                            void sendFloorMessage(floorInput);
+                        } else {
+                            void sendCircleMessage(circleInput, false);
+                        }
                     }}
-                    className="flex items-center gap-2"
+                    className="flex flex-wrap items-center gap-2 bg-[#F0F2F5] px-2.5 py-2"
                 >
+                    <button
+                        type="button"
+                        onClick={() => setAttachOpen((v) => !v)}
+                        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
+                            attachOpen ? 'bg-[#075E54] text-white' : 'text-[#54656F] hover:bg-black/5'
+                        }`}
+                        title="More chat actions (looks, votes, compare)"
+                        aria-label="Chat attachments and quick actions"
+                    >
+                        <Plus className="h-5 w-5" />
+                    </button>
+
                     <input
                         type="text"
-                        value={circleInput}
-                        onChange={(e) => setCircleInput(e.target.value)}
-                        placeholder={`Message ${activeRoom?.name || 'family & friends'}...`}
-                        className="flex-1 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-1.5 text-xs focus:border-[#8B1E3F] focus:outline-none"
+                        value={isOwnerThread ? floorInput : circleInput}
+                        onChange={(e) =>
+                            isOwnerThread ? setFloorInput(e.target.value) : setCircleInput(e.target.value)
+                        }
+                        placeholder="Message"
+                        className="min-w-[140px] flex-1 rounded-full bg-white px-4 py-2 text-sm text-[#111B21] shadow-2xs focus:outline-none"
                     />
-                    <button
-                        type="submit"
-                        disabled={circleSending || !circleInput.trim() || !activeRoom}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#8B1E3F] text-white disabled:opacity-50"
-                    >
-                        <Send className="h-3.5 w-3.5" />
-                    </button>
-                </form>
-            </div>
-        </div>
-    );
 
-    const effectiveTab: 'owner' | 'circle' =
-        activeTab === 'owner' && !canFloorChat
-            ? 'circle'
-            : activeTab === 'circle' && !canCircleChat
-              ? 'owner'
-              : activeTab;
-    const allowDual = canFloorChat && canCircleChat;
+                    {isOwnerThread ? (
+                        <button
+                            type="submit"
+                            disabled={floorSending || !floorInput.trim()}
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs disabled:opacity-45"
+                            aria-label="Send message"
+                        >
+                            <Send className="h-4 w-4" />
+                        </button>
+                    ) : circleInput.trim() !== '' ? (
+                        <button
+                            type="submit"
+                            disabled={circleSending || !activeRoom}
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs disabled:opacity-45"
+                            aria-label="Send message"
+                        >
+                            <Send className="h-4 w-4" />
+                        </button>
+                    ) : (
+                        <VoiceRecorder
+                            compact
+                            onSendVoice={(blob, secs) => void sendCircleVoice(blob, secs)}
+                            disabled={circleSending || !activeRoom}
+                            label="Record voice note"
+                        />
+                    )}
+                </form>
+            </>
+        );
+    };
 
     return (
         <div
             role="dialog"
             aria-modal="true"
             aria-label="Showroom chats"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs sm:p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
         >
-            <div
-                className={`flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F7F3EC] shadow-2xl transition-all sm:h-[88dvh] sm:max-h-[820px] sm:rounded-3xl sm:border sm:border-white/85 ${
-                    allowDual && dualView
-                        ? expandedView
-                            ? 'sm:max-w-6xl'
-                            : 'sm:max-w-5xl'
-                        : expandedView
-                          ? 'sm:max-w-3xl'
-                          : 'sm:max-w-2xl'
-                }`}
-            >
-                {/* Unified Full-Screen / Spacious Chat Header */}
-                <div className="flex items-center justify-between gap-2 border-b border-[#E7DED1] bg-[#141115] px-3 py-2.5 text-white sm:px-4">
-                    <div className="flex min-w-0 items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 sm:hidden"
-                            aria-label="Back to showroom"
-                        >
-                            <ArrowLeft className="h-3.5 w-3.5" /> Back
-                        </button>
-                        {!(allowDual && dualView) ? (
-                            <div className="inline-flex rounded-full bg-white/10 p-0.5 text-[11px] font-semibold">
-                                {canFloorChat && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setActiveTab('owner')}
-                                        className={`rounded-full px-2.5 py-1 transition sm:px-3 ${
-                                            effectiveTab === 'owner'
-                                                ? 'bg-[#8B1E3F] text-white'
-                                                : 'text-white/75 hover:text-white'
-                                        }`}
-                                    >
-                                        Staff
-                                    </button>
-                                )}
-                                {canCircleChat && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setActiveTab('circle')}
-                                        className={`rounded-full px-2.5 py-1 transition sm:px-3 ${
-                                            effectiveTab === 'circle'
-                                                ? 'bg-[#C89B2B] text-black'
-                                                : 'text-white/75 hover:text-white'
-                                        }`}
-                                    >
-                                        Family &amp; Circle
-                                    </button>
-                                )}
-                            </div>
-                        ) : (
-                            <span className="inline-flex items-center gap-1.5 truncate text-xs font-bold text-[#F7DF8D]">
-                                <MessageCircle className="h-4 w-4 shrink-0" />
-                                Dual Chat · {visit.customer_code}
-                            </span>
-                        )}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                        <button
-                            type="button"
-                            onClick={() => setExpandedView((v) => !v)}
-                            className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex ${
-                                expandedView ? 'bg-[#8B1E3F] text-white' : 'bg-white/10 text-white hover:bg-white/20'
-                            }`}
-                            title={expandedView ? 'Standard width' : 'Wider chat window'}
-                        >
-                            {expandedView ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                            <span>{expandedView ? 'Compact' : 'Wider'}</span>
-                        </button>
-                        {allowDual && (
-                            <button
-                                type="button"
-                                onClick={() => setDualView((v) => !v)}
-                                className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold md:inline-flex ${
-                                    dualView ? 'bg-[#F7DF8D] text-[#141115]' : 'bg-white/10 text-white hover:bg-white/20'
-                                }`}
-                                title="Show both chats simultaneously side-by-side"
-                            >
-                                <Columns2 className="h-3.5 w-3.5" />
-                                {dualView ? 'Single Tab' : 'Side-by-Side'}
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="rounded-full p-1.5 text-white/80 hover:bg-white/10 hover:text-white"
-                            aria-label="Close chat"
-                        >
-                            <X className="h-4 w-4" />
-                        </button>
-                    </div>
-                </div>
-
-                {/* Chat Body: Full-Height Spacious Stream */}
-                {allowDual && dualView ? (
-                    <div className="grid min-h-0 flex-1 divide-x divide-[#E7DED1] md:grid-cols-2">
-                        {renderOwnerPane()}
-                        {renderCirclePane()}
-                    </div>
-                ) : effectiveTab === 'owner' ? (
-                    renderOwnerPane()
-                ) : (
-                    renderCirclePane()
-                )}
+            <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#EFEAE2] shadow-2xl sm:h-[86dvh] sm:max-h-[780px] sm:max-w-[440px] sm:rounded-3xl">
+                {screen === 'list' ? renderChatsList() : renderThreadView()}
             </div>
         </div>
     );

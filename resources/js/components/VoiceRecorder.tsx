@@ -5,9 +5,10 @@ interface VoiceRecorderProps {
     onSendVoice: (blob: Blob, durationSeconds: number) => void;
     disabled?: boolean;
     label?: string;
+    compact?: boolean;
 }
 
-export default function VoiceRecorder({ onSendVoice, disabled, label }: VoiceRecorderProps) {
+export default function VoiceRecorder({ onSendVoice, disabled, label, compact = false }: VoiceRecorderProps) {
     const [recording, setRecording] = useState(false);
     const [seconds, setSeconds] = useState(0);
     const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
@@ -116,10 +117,15 @@ export default function VoiceRecorder({ onSendVoice, disabled, label }: VoiceRec
                     onClick={startRecording}
                     disabled={disabled}
                     title={label || 'Record Voice Note'}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD4C5] bg-white px-3 py-2 text-xs font-semibold text-[#3C343A] transition hover:border-[#8B1E3F] hover:text-[#8B1E3F] disabled:opacity-50"
+                    aria-label={label || 'Record Voice Note'}
+                    className={
+                        compact
+                            ? 'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs transition hover:bg-[#054C44] disabled:opacity-50'
+                            : 'inline-flex items-center gap-1.5 rounded-xl border border-[#DFD4C5] bg-white px-3 py-2 text-xs font-semibold text-[#3C343A] transition hover:border-[#8B1E3F] hover:text-[#8B1E3F] disabled:opacity-50'
+                    }
                 >
-                    <Mic className="h-4 w-4 text-[#8B1E3F]" />
-                    <span className="hidden sm:inline">Voice</span>
+                    <Mic className={compact ? 'h-4 w-4' : 'h-4 w-4 text-[#8B1E3F]'} />
+                    {!compact && <span className="hidden sm:inline">Voice</span>}
                 </button>
             ) : (
                 <button
