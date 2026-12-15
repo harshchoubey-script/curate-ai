@@ -2,7 +2,12 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import {
     ArrowLeft,
     BarChart3,
+    ChevronDown,
+    ChevronUp,
     DoorOpen,
+    Eye,
+    EyeOff,
+    Grid2x2,
     Heart,
     MapPin,
     Maximize2,
@@ -13,6 +18,7 @@ import {
     ShieldCheck,
     ShoppingBag,
     Tag,
+    Trash2,
     UserCheck,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -103,6 +109,18 @@ interface PendingPhotoItem {
     photo_url: string;
 }
 
+interface CatalogueManageItem {
+    id: number;
+    code: string;
+    name: string;
+    category: string;
+    colour: string | null;
+    rack: string | null;
+    price_inr: number;
+    available: boolean;
+    photo_url: string;
+}
+
 interface Props {
     shop: ShopBrand;
     shopId?: number;
@@ -110,6 +128,7 @@ interface Props {
     visits: VisitSummary[];
     selectedVisit: VisitDetail | null;
     inventory: InventoryOption[];
+    catalogueProducts?: CatalogueManageItem[];
     pendingPhotos?: PendingPhotoItem[];
 }
 
@@ -127,12 +146,19 @@ export default function FloorDesk({
     owner,
     visits: initialVisits,
     selectedVisit: initialSelected,
-    inventory,
+    inventory: initialInventory,
+    catalogueProducts: initialCatalogueProducts = [],
     pendingPhotos: initialPendingPhotos = [],
 }: Props) {
     const { props: shared } = usePage<SharedPageProps>();
     const [visits, setVisits] = useState<VisitSummary[]>(initialVisits);
     const [selected, setSelected] = useState<VisitDetail | null>(initialSelected);
+    const [inventory, setInventory] = useState<InventoryOption[]>(initialInventory);
+    const [catalogueList, setCatalogueList] = useState<CatalogueManageItem[]>(initialCatalogueProducts);
+    const [catalogueManageOpen, setCatalogueManageOpen] = useState(false);
+    const [catalogueSearch, setCatalogueSearch] = useState('');
+    const [catalogueBusyCode, setCatalogueBusyCode] = useState<string | null>(null);
+    const [catalogueNotice, setCatalogueNotice] = useState('');
     const [pendingPhotos, setPendingPhotos] = useState<PendingPhotoItem[]>(initialPendingPhotos);
     const [photoEdits, setPhotoEdits] = useState<Record<string, { name: string; price_inr: string; rack: string }>>({});
     const [photoBusyCode, setPhotoBusyCode] = useState<string | null>(null);
@@ -156,6 +182,80 @@ export default function FloorDesk({
         }
         prevMsgCountRef.current = currentCount;
     }, [selected?.messages.length]);
+
+    const toggleCatalogueVisibility = async (item: CatalogueManageItem) => {
+        setCatalogueBusyCode(item.code);
+        setCatalogueNotice('');
+        try {
+            const res = await shopRequest<{ saved: boolean; code: string; available: boolean }>(
+                `${base}/products/${encodeURIComponent(item.code)}/visibility`,
+                {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ available: !item.available }),
+                },
+            );
+            setCatalogueList((prev) =>
+                prev.map((row) => (row.code === item.code ? { ...row, available: res.available } : row)),
+            );
+            if (res.available) {
+                setInventory((prev) =>
+                    prev.some((i) => i.code === item.code)
+                        ? prev
+                        : [
+                              ...prev,
+                              {
+                                  id: item.id,
+                                  code: item.code,
+                                  name: item.name,
+                                  colour: item.colour,
+                                  rack: item.rack,
+                                  price_inr: item.price_inr,
+                              },
+                          ],
+                );
+                setCatalogueNotice(`${item.code} is now live in customer catalogue.`);
+            } else {
+                setInventory((prev) => prev.filter((i) => i.code !== item.code));
+                setCatalogueNotice(`${item.code} is now hidden from customer catalogue.`);
+            }
+        } catch (ex) {
+            setLookupError((ex as Error).message);
+        } finally {
+            setCatalogueBusyCode(null);
+        }
+    };
+
+    const discardCatalogueProduct = async (item: CatalogueManageItem) => {
+        if (!window.confirm(`Discard & remove listed product ${item.code} (${item.name})?`)) {
+            return;
+        }
+        setCatalogueBusyCode(item.code);
+        setCatalogueNotice('');
+        try {
+            await shopRequest<{ deleted: boolean; code: string }>(
+                `${base}/products/${encodeURIComponent(item.code)}`,
+                { method: 'DELETE' },
+            );
+            setCatalogueList((prev) => prev.filter((row) => row.code !== item.code));
+            setInventory((prev) => prev.filter((i) => i.code !== item.code));
+            setCatalogueNotice(`Discarded ${item.code} (${item.name}) from showroom catalogue.`);
+        } catch (ex) {
+            setLookupError((ex as Error).message);
+        } finally {
+            setCatalogueBusyCode(null);
+        }
+    };
+
+    const filteredCatalogueList = catalogueList.filter((item) => {
+        const q = catalogueSearch.trim().toLowerCase();
+        if (!q) return true;
+        return (
+            item.code.toLowerCase().includes(q) ||
+            item.name.toLowerCase().includes(q) ||
+            (item.rack ?? '').toLowerCase().includes(q)
+        );
+    });
 
     const base = '/shops/' + shop.slug;
 
@@ -495,6 +595,133 @@ export default function FloorDesk({
                     </div>
                 </section>
             )}
+
+            {/* Salesman Listed Catalogue Control: Hide / Unhide or Discard Products */}
+            <section className="mb-5 rounded-3xl border border-[#E7DED1] bg-white p-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <Grid2x2 className="h-4 w-4 text-[#8B1E3F]" />
+                        <div>
+                            <h2 className="text-sm font-bold text-[#141115]">
+                                Showroom Catalogue Products ({catalogueList.length})
+                            </h2>
+                            <p className="text-[11px] text-[#6B6168]">
+                                Hide out-of-stock / floor pieces from customers or discard discontinued items
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setCatalogueManageOpen((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-3.5 py-1.5 text-xs font-bold text-[#141115] hover:border-[#8B1E3F]"
+                    >
+                        {catalogueManageOpen ? (
+                            <>
+                                Hide List <ChevronUp className="h-3.5 w-3.5" />
+                            </>
+                        ) : (
+                            <>
+                                Manage Hide / Discard <ChevronDown className="h-3.5 w-3.5" />
+                            </>
+                        )}
+                    </button>
+                </div>
+
+                {catalogueNotice && (
+                    <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+                        {catalogueNotice}
+                    </p>
+                )}
+
+                {catalogueManageOpen && (
+                    <div className="mt-3 space-y-3 border-t border-[#EFE7DA] pt-3">
+                        <input
+                            type="search"
+                            value={catalogueSearch}
+                            onChange={(e) => setCatalogueSearch(e.target.value)}
+                            placeholder="Search listed products by code, name or rack..."
+                            className="w-full rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-4 py-2 text-xs focus:border-[#8B1E3F] focus:outline-none"
+                        />
+
+                        {filteredCatalogueList.length === 0 ? (
+                            <p className="py-4 text-center text-xs text-[#6B6168]">No matching catalogue products.</p>
+                        ) : (
+                            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                                {filteredCatalogueList.map((item) => {
+                                    const busy = catalogueBusyCode === item.code;
+                                    return (
+                                        <div
+                                            key={item.code}
+                                            className="flex flex-col justify-between gap-2 rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-3"
+                                        >
+                                            <div className="flex items-center gap-2.5">
+                                                <img
+                                                    src={item.photo_url}
+                                                    alt={item.name}
+                                                    className="h-12 w-12 shrink-0 rounded-xl bg-white object-cover"
+                                                />
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-center justify-between gap-1">
+                                                        <span className="truncate font-mono text-[11px] font-bold text-[#8B1E3F]">
+                                                            {item.code}
+                                                        </span>
+                                                        <span
+                                                            className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                                                                item.available
+                                                                    ? 'bg-emerald-100 text-emerald-900'
+                                                                    : 'bg-stone-200 text-stone-700'
+                                                            }`}
+                                                        >
+                                                            {item.available ? 'Listed' : 'Hidden'}
+                                                        </span>
+                                                    </div>
+                                                    <p className="truncate text-xs font-bold text-[#141115]">
+                                                        {item.name}
+                                                    </p>
+                                                    <p className="truncate text-[11px] text-[#6B6168]">
+                                                        {displayPrice(item.price_inr)}
+                                                        {item.rack ? ` · ${item.rack}` : ''}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div className="flex gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    disabled={busy}
+                                                    onClick={() => void toggleCatalogueVisibility(item)}
+                                                    className={`inline-flex flex-1 items-center justify-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold ${
+                                                        item.available
+                                                            ? 'border border-[#D5C9B8] bg-white text-[#141115] hover:border-[#8B1E3F]'
+                                                            : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                                    } disabled:opacity-50`}
+                                                >
+                                                    {item.available ? (
+                                                        <>
+                                                            <EyeOff className="h-3 w-3" /> Hide
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Eye className="h-3 w-3" /> Show
+                                                        </>
+                                                    )}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={busy}
+                                                    onClick={() => void discardCatalogueProduct(item)}
+                                                    className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-white px-3 py-1 text-[11px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                                >
+                                                    <Trash2 className="h-3 w-3" /> Discard
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </section>
 
             {visits.length === 0 ? (
                 <div className="rounded-3xl border border-dashed border-[#D8CBB9] bg-white p-12 text-center text-sm text-[#6B6168]">

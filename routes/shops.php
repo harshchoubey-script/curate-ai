@@ -31,6 +31,8 @@ Route::middleware('auth')->prefix('shops')->name('shops.')->scopeBindings()->gro
     Route::post('/{shop}/products', [ShopProductController::class, 'store'])->name('products.store');
     Route::get('/{shop}/products/{product}', [ShopProductController::class, 'edit'])->name('products.edit');
     Route::patch('/{shop}/products/{product}', [ShopProductController::class, 'update'])->name('products.update');
+    Route::patch('/{shop}/products/{product}/visibility', [ShopProductController::class, 'toggleVisibility'])->name('products.visibility');
+    Route::delete('/{shop}/products/{product}', [ShopProductController::class, 'destroy'])->name('products.destroy');
     Route::post('/{shop}/products/{product}/approve-photo', [ShopInventorySyncController::class, 'approveFallbackPhoto'])->name('products.approve-photo');
     Route::post('/{shop}/products/bulk-photos', [ShopInventorySyncController::class, 'bulkPhotoUpload'])->name('products.bulk-photos');
     Route::post('/{shop}/pos/sync', [ShopInventorySyncController::class, 'syncFromDashboard'])->name('pos.sync');

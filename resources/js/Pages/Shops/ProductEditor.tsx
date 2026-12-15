@@ -1,4 +1,4 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AppShell from '@/components/AppShell';
 import ProductChannels from '@/components/ProductChannels';
 import ShopStockFinder from '@/components/ShopStockFinder';
@@ -165,6 +165,38 @@ export default function ProductEditor({
                         <button className="shop-primary" disabled={form.processing}>
                             {product ? 'Save product' : 'Publish product'}
                         </button>
+                        {product && (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[#EAE2D6] pt-3">
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        router.patch(
+                                            `${base}/products/${product.code}/visibility`,
+                                            { available: !product.available },
+                                            { preserveScroll: true },
+                                        )
+                                    }
+                                    className="shop-secondary"
+                                >
+                                    {product.available ? 'Hide from Showroom Catalogue' : 'Show in Showroom Catalogue'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (
+                                            window.confirm(
+                                                `Discard & remove ${product.code} (${product.name}) permanently?`,
+                                            )
+                                        ) {
+                                            router.delete(`${base}/products/${product.code}`);
+                                        }
+                                    }}
+                                    className="rounded-full border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
+                                >
+                                    Discard Product
+                                </button>
+                            </div>
+                        )}
                     </form>
                     {product && (
                         <div className="shop-stack">

@@ -157,6 +157,7 @@ export default function Dashboard({ shop, owner, usage, totals, products, enquir
                                                 'WhatsApp clicks',
                                                 'Confirmed enquiries',
                                                 'Sales',
+                                                'Actions',
                                             ].map((h) => (
                                                 <th key={h}>{h}</th>
                                             ))}
@@ -226,6 +227,40 @@ export default function Dashboard({ shop, owner, usage, totals, products, enquir
                                                 <td>{p.whatsapp_clicks}</td>
                                                 <td>{p.confirmed}</td>
                                                 <td>{p.sales}</td>
+                                                <td>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                router.patch(
+                                                                    `${base}/products/${p.code}/visibility`,
+                                                                    { available: !p.available },
+                                                                    { preserveScroll: true },
+                                                                )
+                                                            }
+                                                            className="rounded-full border border-[#DFD4C5] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#141115] hover:border-[#8B1E3F]"
+                                                        >
+                                                            {p.available ? 'Hide' : 'Show'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                if (
+                                                                    window.confirm(
+                                                                        `Discard & remove listed product ${p.code} (${p.name})?`,
+                                                                    )
+                                                                ) {
+                                                                    router.delete(`${base}/products/${p.code}`, {
+                                                                        preserveScroll: true,
+                                                                    });
+                                                                }
+                                                            }}
+                                                            className="rounded-full border border-red-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                                                        >
+                                                            Discard
+                                                        </button>
+                                                    </div>
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>

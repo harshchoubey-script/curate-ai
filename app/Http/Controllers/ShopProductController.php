@@ -105,4 +105,70 @@ class ShopProductController extends Controller
 
         return response()->json(['matches' => $matches->map(fn (Product $item) => $item->publicDetails($shop) + ['rack' => $item->rack])]);
     }
+
+    public function toggleVisibility(Request $request, Shop $shop, Product $product): RedirectResponse|JsonResponse
+    {
+        $this->authorize('view', $shop);
+
+        $data = $request->validate([
+            'available' => ['sometimes', 'boolean'],
+        ]);
+
+        $nextAvailable = array_key_exists('available', $data)
+            ? (bool) $data['available']
+            : ! $product->available;
+
+        $product->update([
+            'available' => $nextAvailable,
+        ]);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'saved' => true,
+                'code' => $product->code,
+                'available' => $nextAvailable,
+            ]);
+        }
+
+        return back()->with('success', $nextAvailable ? "Product {$product->code} is now live in the catalogue." : "Product {$product->code} is hidden from customers.");
+    }
+
+    public function destroy(Request $request, Shop $shop, Product $product, MediaStorageService $storage): RedirectResponse|JsonResponse
+    {
+        $this->authorize('view', $shop);
+
+        $code = $product->code;
+        $paths = array_values(array_filter([
+            $product->photo_path,
+            $product->pending_photo_path,
+            ...(is_array($product->extra_photos_json) ? $product->extra_photos_json : []),
+        ]));
+
+        DB::transaction(function () use ($shop, $product): void {
+            $item = $shop->products()->lockForUpdate()->findOrFail($product->id);
+            $item->delete();
+        });
+
+        foreach ($paths as $path) {
+            $storage->deleteIfPresent($path);
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'deleted' => true,
+                'code' => $code,
+            ]);
+        }
+
+        $referer = (string) $request->headers->get('Referer', '');
+        if ($referer !== '' && ! str_contains($referer, "/products/{$code}")) {
+            return back()->with('success', "Product {$code} discarded.");
+        }
+
+        $targetRoute = $request->user()?->can('manage', $shop)
+            ? route('shops.show', $shop)
+            : route('shops.floor', $shop);
+
+        return redirect()->to($targetRoute)->with('success', "Product {$code} discarded.");
+    }
 }

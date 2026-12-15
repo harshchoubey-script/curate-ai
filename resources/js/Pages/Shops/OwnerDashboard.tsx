@@ -6,6 +6,8 @@ import {
     Boxes,
     Check,
     CheckCircle2,
+    Eye,
+    EyeOff,
     Heart,
     IndianRupee,
     Minus,
@@ -17,6 +19,7 @@ import {
     ShoppingBag,
     SlidersHorizontal,
     Sparkles,
+    Trash2,
     TrendingUp,
     Users,
 } from 'lucide-react';
@@ -480,6 +483,27 @@ export default function OwnerDashboard({
             setStockError((ex as Error).message);
         } finally {
             setPendingBusyCode(null);
+        }
+    };
+
+    const discardStockRow = async (item: AdminStockRow) => {
+        if (!window.confirm(`Discard & remove ${item.code} (${item.name}) from the catalogue permanently?`)) {
+            return;
+        }
+        setStockBusyCode(item.code);
+        setStockError('');
+        try {
+            await shopRequest<{ deleted: boolean; code: string }>(
+                `${base}/products/${encodeURIComponent(item.code)}`,
+                { method: 'DELETE' },
+            );
+            setStockList((prev) => prev.filter((r) => r.code !== item.code));
+            setPendingList((prev) => prev.filter((p) => p.code !== item.code));
+            setStockNotice(`Discarded ${item.code} (${item.name}) from showroom catalogue.`);
+        } catch (ex) {
+            setStockError((ex as Error).message);
+        } finally {
+            setStockBusyCode(null);
         }
     };
 
@@ -1245,20 +1269,45 @@ export default function OwnerDashboard({
                                             </button>
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            disabled={busy}
-                                            onClick={() =>
-                                                void patchStockRow(item.code, { available: !item.available })
-                                            }
-                                            className={`min-h-[32px] rounded-full px-3 py-1 text-[11px] font-bold ${
-                                                item.available
-                                                    ? 'bg-emerald-700 text-white'
-                                                    : 'bg-stone-300 text-stone-800'
-                                            }`}
-                                        >
-                                            {item.available ? 'Live' : 'Hidden'}
-                                        </button>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() =>
+                                                    void patchStockRow(item.code, { available: !item.available })
+                                                }
+                                                className={`inline-flex min-h-[32px] items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold ${
+                                                    item.available
+                                                        ? 'bg-emerald-700 text-white'
+                                                        : 'bg-stone-300 text-stone-800'
+                                                }`}
+                                                title={
+                                                    item.available
+                                                        ? 'Listed — tap to hide from customer catalogue'
+                                                        : 'Hidden — tap to list in customer catalogue'
+                                                }
+                                            >
+                                                {item.available ? (
+                                                    <>
+                                                        <Eye className="h-3 w-3" /> Live (Hide)
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <EyeOff className="h-3 w-3" /> Hidden (Show)
+                                                    </>
+                                                )}
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() => void discardStockRow(item)}
+                                                className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-red-300 bg-white px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                                title="Discard & delete product permanently"
+                                            >
+                                                <Trash2 className="h-3 w-3" /> Discard
+                                            </button>
+                                        </div>
                                     </div>
 
                                     <div className="grid grid-cols-12 gap-1.5 text-xs">

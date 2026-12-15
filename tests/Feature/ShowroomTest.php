@@ -1006,4 +1006,64 @@ class ShowroomTest extends TestCase
             ->assertInertia(fn (Assert $p) => $p
                 ->has('products.data', 2));
     }
+
+    public function test_salesman_and_owner_can_hide_unhide_and_discard_listed_products(): void
+    {
+        $staff = User::factory()->create();
+        $this->shop->members()->attach($staff, ['role' => 'staff']);
+        $outsider = User::factory()->create();
+
+        $sar = $this->item($this->shop, 'LST-101', ['name' => 'Listed Tissue Saree', 'price_inr' => 15000]);
+        $kur = $this->item($this->shop, 'LST-102', ['name' => 'Listed Silk Kurta', 'price_inr' => 6500]);
+
+        // Outsider cannot hide or discard showroom products
+        $this->actingAs($outsider)
+            ->patchJson('/shops/kashi/products/LST-101/visibility', ['available' => false])
+            ->assertForbidden();
+        $this->actingAs($outsider)
+            ->deleteJson('/shops/kashi/products/LST-101')
+            ->assertForbidden();
+
+        // Salesman hides LST-101 from customer catalogue
+        $this->actingAs($staff)
+            ->patchJson('/shops/kashi/products/LST-101/visibility', ['available' => false])
+            ->assertOk()
+            ->assertJsonPath('available', false);
+
+        $this->assertFalse($sar->fresh()->available);
+        $this->get('/s/kashi')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->has('products.data', 1)
+                ->where('products.data.0.code', 'LST-102'));
+
+        // Owner brings LST-101 back live and sees catalogueProducts on Floor Desk
+        $this->actingAs($this->owner)
+            ->patchJson('/shops/kashi/products/LST-101/visibility', ['available' => true])
+            ->assertOk()
+            ->assertJsonPath('available', true);
+
+        $this->actingAs($staff)
+            ->get('/shops/kashi/floor')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->has('catalogueProducts', 2));
+
+        // Salesman discards LST-102 permanently -> removed from DB & catalogue
+        $this->actingAs($staff)
+            ->deleteJson('/shops/kashi/products/LST-102')
+            ->assertOk()
+            ->assertJsonPath('deleted', true)
+            ->assertJsonPath('code', 'LST-102');
+
+        $this->assertNull($kur->fresh());
+
+        // Owner discards LST-101 permanently
+        $this->actingAs($this->owner)
+            ->deleteJson('/shops/kashi/products/LST-101')
+            ->assertOk()
+            ->assertJsonPath('deleted', true);
+
+        $this->assertNull($sar->fresh());
+    }
 }

@@ -36,17 +36,37 @@ class ShopFloorController extends Controller
                 ->update(['read_at' => now()]);
         }
 
-        $inventory = $shop->products()
-            ->where('available', true)
+        $catalogueProducts = $shop->products()
+            ->where(function ($q): void {
+                $q->whereNull('photo_source')
+                    ->orWhere('photo_source', '!=', 'customer_pending')
+                    ->orWhereNotNull('photo_path');
+            })
             ->orderBy('code')
-            ->get(['id', 'code', 'name', 'colour', 'rack', 'price_inr'])
+            ->get()
             ->map(fn (Product $p): array => [
                 'id' => $p->id,
                 'code' => $p->code,
                 'name' => $p->name,
+                'category' => $p->category,
                 'colour' => $p->colour,
                 'rack' => $p->rack,
-                'price_inr' => $p->price_inr,
+                'price_inr' => (int) $p->price_inr,
+                'available' => (bool) $p->available,
+                'photo_url' => route('storefront.photo', [$shop, $p]),
+            ])
+            ->values()
+            ->all();
+
+        $inventory = collect($catalogueProducts)
+            ->where('available', true)
+            ->map(fn (array $p): array => [
+                'id' => $p['id'],
+                'code' => $p['code'],
+                'name' => $p['name'],
+                'colour' => $p['colour'],
+                'rack' => $p['rack'],
+                'price_inr' => $p['price_inr'],
             ])
             ->values()
             ->all();
@@ -58,6 +78,7 @@ class ShopFloorController extends Controller
             'visits' => $this->serializeVisitsSummary($shop),
             'selectedVisit' => $selectedVisit ? $this->serializeVisitDetail($shop, $selectedVisit) : null,
             'inventory' => $inventory,
+            'catalogueProducts' => $catalogueProducts,
             'pendingPhotos' => $this->serializePendingPhotos($shop),
         ]);
     }
