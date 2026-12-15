@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import CameraCaptureModal, { type CameraTarget } from '@/components/CameraCaptureModal';
 import CircleShareActions, { type SharedRoomSummary } from '@/components/CircleShareActions';
+import { KashiZariDivider } from '@/components/KashiMotifs';
 import { Field, StorefrontLayout } from '@/components/ShowroomLayout';
 import ShowroomChatDock, {
     type CircleStatePayload,
@@ -27,6 +28,7 @@ import ShowroomChatDock, {
 import TryOnComparisonPanel, { ZoomableImageFrame } from '@/components/TryOnComparisonPanel';
 import UpiPaymentModal from '@/components/UpiPaymentModal';
 import {
+    brandText,
     displayPrice,
     isShopFeatureEnabled,
     requestKey,
@@ -706,37 +708,113 @@ export default function Product({
         }
     };
 
+    const accentContrast = brandText(shop.brand_colour);
+
+    const toggleItemReaction = async (reaction: 'like' | 'cart') => {
+        if (!itemState?.verified) {
+            setOtpPromptOpen(true);
+            return;
+        }
+        const res = await shopRequest<{
+            customer_visit: { liked_codes: string[]; cart_codes: string[] };
+        }>(actionPath + '/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: reaction }),
+        });
+        setItemState((prev) =>
+            prev
+                ? {
+                      ...prev,
+                      liked: res.customer_visit.liked_codes.includes(product.code),
+                      in_cart: res.customer_visit.cart_codes.includes(product.code),
+                  }
+                : prev,
+        );
+    };
+
     return (
         <StorefrontLayout
             shop={shop}
             title={product.name}
             action={
-                <a className="shop-link" href={'/s/' + shop.slug}>
-                    <ArrowLeft size={16} /> Back to Catalogue
-                </a>
+                <div className="flex items-center gap-2">
+                    <a
+                        className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-[#E6DFD2] bg-white px-3 text-xs font-bold text-[#151817] shadow-xs"
+                        href={'/s/' + shop.slug}
+                    >
+                        <ArrowLeft size={15} />
+                        <span className="hidden sm:inline">Catalogue</span>
+                    </a>
+                    {itemState?.verified && (
+                        <button
+                            type="button"
+                            onClick={() => void toggleItemReaction('like')}
+                            aria-label="Toggle wishlist"
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#E6DFD2] bg-white text-[#151817] shadow-xs"
+                        >
+                            <Heart className={`h-4 w-4 ${itemState.liked ? 'fill-rose-600 text-rose-600' : ''}`} />
+                        </button>
+                    )}
+                    {canAnyChat && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (visitState) {
+                                    setChatOpen((v) => !v);
+                                } else {
+                                    openChatPanel(canFamilyChat ? 'circle' : 'owner', 'group');
+                                }
+                            }}
+                            aria-label="Share & Chats"
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#E6DFD2] bg-white text-[#151817] shadow-xs"
+                        >
+                            <Share2 className="h-4 w-4" style={{ color: shop.brand_colour }} />
+                        </button>
+                    )}
+                </div>
             }
         >
-            <div className="shop-columns" style={{ marginTop: '1.35rem' }}>
-                {/* Left Column: Zoomable Original Product Photo */}
-                <div className="shop-stack">
-                    <ZoomableImageFrame
-                        src={productPhotoSrc}
-                        alt={product.name + ' · original garment'}
-                        title={product.name}
-                        subtitle={`${product.code} · ${displayPrice(product.price_inr)}`}
-                        lightboxGeneratedUrl={preview?.image_url || productPhotoSrc}
-                        userPhotoUrl={savedUserPhotoUrl}
-                        sourceUrl={productPhotoSrc}
-                        initialLightboxMode={preview?.image_url ? 'source' : 'generated'}
-                    />
-                    <p className="shop-muted">
-                        Product Code: <strong>{product.code}</strong> · Scroll, double-click, or tap + / − to zoom
+            {/* Screen 3 Editorial Back + Title Sub-Header */}
+            <div className="mb-3 flex items-center justify-between px-0.5">
+                <a
+                    href={'/s/' + shop.slug}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3D3731] hover:underline"
+                >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Back to Showroom
+                </a>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#6D655C]">
+                    Product Details · {product.code}
+                </span>
+            </div>
+
+            <div className="grid gap-5 md:grid-cols-12 md:items-start">
+                {/* Left Column: Tall Screen 3 Editorial Garment Frame */}
+                <div className="space-y-3 md:col-span-5">
+                    <div className="overflow-hidden rounded-[1.75rem] border border-[#E5DFD2] bg-[#EEF2EF] p-2 shadow-xs">
+                        <ZoomableImageFrame
+                            src={productPhotoSrc}
+                            alt={product.name + ' · original garment'}
+                            title={product.name}
+                            subtitle={`${product.code} · ${displayPrice(product.price_inr)}`}
+                            lightboxGeneratedUrl={preview?.image_url || productPhotoSrc}
+                            userPhotoUrl={savedUserPhotoUrl}
+                            sourceUrl={productPhotoSrc}
+                            initialLightboxMode={preview?.image_url ? 'source' : 'generated'}
+                        />
+                    </div>
+                    <p className="px-1 text-[11px] font-medium text-[#6C645C]">
+                        Code: <strong className="font-mono text-[#151817]">{product.code}</strong> · Scroll, double-tap,
+                        or pinch to inspect weave texture
                     </p>
 
                     {(product.photo_source === 'none' || product.photo_source === 'customer_pending') && (
-                        <div className="shop-panel shop-stack" style={{ padding: '1rem' }}>
+                        <div className="nm-card-sm space-y-2.5 p-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-bold uppercase tracking-wide text-[#8B1E3F]">
+                                <span
+                                    className="text-xs font-bold uppercase tracking-wide"
+                                    style={{ color: shop.brand_colour }}
+                                >
                                     {product.photo_source === 'customer_pending'
                                         ? 'Pending Salesman / Owner Approval'
                                         : 'Shop Photo Not Uploaded Yet'}
@@ -753,7 +831,10 @@ export default function Product({
                             </p>
                             {itemState?.verified ? (
                                 <div className="flex flex-wrap items-center gap-2">
-                                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#8B1E3F] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#6B132E]">
+                                    <label
+                                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-xs"
+                                        style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
+                                    >
                                         <Upload size={13} />
                                         {missingPhotoBusy ? 'Uploading…' : 'Upload Outfit Photo'}
                                         <input
@@ -775,7 +856,7 @@ export default function Product({
                                             setCameraTarget('clothing');
                                             setCameraOpen(true);
                                         }}
-                                        className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD4C5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141115]"
+                                        className="nm-btn min-h-[34px] px-3 py-1 text-xs"
                                     >
                                         <Camera size={13} /> Use Camera
                                     </button>
@@ -783,7 +864,7 @@ export default function Product({
                             ) : (
                                 <button
                                     type="button"
-                                    className="shop-secondary w-fit"
+                                    className="nm-btn text-xs"
                                     onClick={() => setOtpPromptOpen(true)}
                                 >
                                     Verify OTP to Upload Outfit Photo
@@ -795,113 +876,63 @@ export default function Product({
                     )}
                 </div>
 
-                {/* Right Column: Clean Summary, Actions & Try-On */}
-                <div className="shop-stack">
-                    <div className="shop-panel shop-stack">
-                        <div className="shop-stack" style={{ gap: '0.45rem' }}>
-                            <p className="shop-stock">
-                                {product.available ? 'Available in the showroom' : 'Currently unavailable'}
-                            </p>
-                            <h1 className="shop-product-name">{product.name}</h1>
-                            <p className="shop-price">{displayPrice(product.price_inr)}</p>
-                            {(product.colour || product.details) && (
-                                <p className="text-sm text-[#4F474C]">
-                                    {[product.colour, product.details].filter(Boolean).join(' · ')}
-                                </p>
-                            )}
+                {/* Right Column: Overlapping Curved Screen 3 Details Sheet + Try-On */}
+                <div className="space-y-4 md:col-span-7">
+                    <div className="relative z-10 -mt-5 space-y-4 rounded-t-[2rem] border border-[#EAE4D8] bg-white p-5 shadow-[0_-10px_28px_rgba(20,24,22,0.06)] sm:mt-0 sm:rounded-[1.75rem] sm:p-6">
+                        {/* Top row: Kashi Handloom Badge & Availability */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2EF] px-3 py-1 text-[11px] font-bold text-[#14332A]">
+                                {product.available ? 'Kashi Handloom · In Stock' : 'Currently Unavailable'}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#5E5238]">
+                                <Sparkles className="h-3.5 w-3.5 text-[#C89B2B]" />
+                                <span className="capitalize">
+                                    {product.category ? product.category.replace('_', ' ') : 'Zari Edition'}
+                                </span>
+                            </span>
                         </div>
 
-                        <div className="shop-actions">
-                            {itemState?.verified ? (
-                                <>
-                                    <button
-                                        type="button"
-                                        className="shop-secondary"
-                                        onClick={async () => {
-                                            const res = await shopRequest<{
-                                                customer_visit: { liked_codes: string[]; cart_codes: string[] };
-                                            }>(actionPath + '/toggle', {
-                                                method: 'POST',
-                                                headers: { 'Content-Type': 'application/json' },
-                                                body: JSON.stringify({ action: 'like' }),
-                                            });
-                                            setItemState((prev) =>
-                                                prev
-                                                    ? {
-                                                          ...prev,
-                                                          liked: res.customer_visit.liked_codes.includes(product.code),
-                                                      }
-                                                    : prev,
-                                            );
-                                        }}
-                                    >
-                                        <Heart
-                                            size={15}
-                                            className={itemState.liked ? 'fill-[#8B1E3F] text-[#8B1E3F]' : ''}
-                                        />
-                                        {itemState.liked ? 'Liked' : 'Like'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="shop-primary"
-                                        onClick={async () => {
-                                            const res = await shopRequest<{
-                                                customer_visit: { liked_codes: string[]; cart_codes: string[] };
-                                            }>(actionPath + '/toggle', {
-                                                method: 'POST',
-                                                headers: { 'Content-Type': 'application/json' },
-                                                body: JSON.stringify({ action: 'cart' }),
-                                            });
-                                            setItemState((prev) =>
-                                                prev
-                                                    ? {
-                                                          ...prev,
-                                                          in_cart: res.customer_visit.cart_codes.includes(product.code),
-                                                      }
-                                                    : prev,
-                                            );
-                                        }}
-                                    >
-                                        <ShoppingBag size={15} /> {itemState.in_cart ? 'In Cart' : 'Add to Cart'}
-                                    </button>
-                                </>
-                            ) : (
-                                <a className="shop-secondary" href={'/s/' + shop.slug}>
-                                    Verify OTP on Catalogue to Like or Add to Cart
-                                </a>
-                            )}
+                        {/* Screen 3 Title Left + Bold Price Right */}
+                        <div className="flex items-start justify-between gap-4">
+                            <h1 className="font-[var(--font-display)] text-xl leading-tight font-extrabold text-[#151817] sm:text-2xl">
+                                {product.name}
+                            </h1>
+                            <div className="shrink-0 text-right">
+                                <strong className="block text-xl font-extrabold text-[#151817] sm:text-2xl">
+                                    {displayPrice(product.price_inr)}
+                                </strong>
+                                <span className="font-mono text-[10px] font-semibold text-[#7A7167]">
+                                    {product.code}
+                                </span>
+                            </div>
+                        </div>
 
-                            {product.available && product.purchase_url && (
-                                <a className="shop-primary" href={product.purchase_url}>
-                                    <ShoppingBag size={16} /> Buy Online
-                                </a>
+                        {/* Clean Attribute & Action Pills (Like Screen 3 XS S M L XL strip) */}
+                        <div className="flex flex-wrap items-center gap-2">
+                            {product.colour && (
+                                <span className="rounded-full border border-[#E5DFD2] bg-[#FAF8F4] px-3.5 py-1.5 text-xs font-bold text-[#221F1D]">
+                                    Shade: {product.colour}
+                                </span>
                             )}
-
-                            {product.available && canUpiPay && (
-                                <button
-                                    type="button"
-                                    className="nm-btn-primary text-xs"
-                                    onClick={() => setUpiOpen(true)}
-                                >
-                                    <QrCode size={15} /> Pay Online via UPI QR
-                                </button>
-                            )}
-
                             {canPairing && (
                                 <button
                                     type="button"
-                                    className="nm-btn text-xs"
+                                    className="rounded-full border border-[#E5DFD2] bg-white px-3.5 py-1.5 text-xs font-bold text-[#151817] shadow-2xs transition hover:border-[#C89B2B]"
                                     disabled={pairingBusy}
                                     onClick={() => void askProductPairings()}
                                 >
-                                    <Wand2 size={15} /> {pairingBusy ? 'Styling…' : 'What Suits With It?'}
+                                    <Wand2
+                                        size={13}
+                                        className="mr-1 inline"
+                                        style={{ color: shop.brand_colour }}
+                                    />
+                                    {pairingBusy ? 'Styling…' : 'What Suits With It?'}
                                 </button>
                             )}
-
                             {canAnyChat && (
                                 <button
                                     type="button"
-                                    className="nm-btn text-xs"
+                                    className="rounded-full border border-[#E5DFD2] bg-white px-3.5 py-1.5 text-xs font-bold text-[#151817] shadow-2xs transition hover:border-[#C89B2B]"
                                     onClick={() => {
                                         if (visitState) {
                                             setChatOpen((v) => !v);
@@ -910,7 +941,72 @@ export default function Product({
                                         }
                                     }}
                                 >
-                                    <MessageCircle size={15} /> Chats
+                                    <MessageCircle
+                                        size={13}
+                                        className="mr-1 inline"
+                                        style={{ color: shop.brand_colour }}
+                                    />
+                                    Chats &amp; Share
+                                </button>
+                            )}
+                        </div>
+
+                        <KashiZariDivider className="h-3 w-full" />
+
+                        {/* Screen 3 Clean Description Block */}
+                        <div className="space-y-1">
+                            <p className="text-xs font-extrabold uppercase tracking-wider text-[#151817]">
+                                Craft &amp; Description:
+                            </p>
+                            <p className="text-sm leading-relaxed text-[#524C46]">
+                                {product.details ||
+                                    'Handwoven heritage craftsmanship curated in our Kashi showroom. Drape it using the AI Try-On Studio below and share directly with your family & salesman.'}
+                            </p>
+                        </div>
+
+                        {/* Primary Dual Pill Action Bar */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {itemState?.verified ? (
+                                <>
+                                    <button
+                                        type="button"
+                                        className="nm-btn text-xs"
+                                        onClick={() => void toggleItemReaction('like')}
+                                    >
+                                        <Heart
+                                            size={15}
+                                            className={itemState.liked ? 'fill-rose-600 text-rose-600' : ''}
+                                        />
+                                        {itemState.liked ? 'Liked' : 'Save'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="nm-btn-primary flex-1 text-xs sm:text-sm"
+                                        onClick={() => void toggleItemReaction('cart')}
+                                    >
+                                        <ShoppingBag size={16} />
+                                        {itemState.in_cart ? 'In Tray · Shortlisted' : 'Add to Tray'}
+                                    </button>
+                                </>
+                            ) : (
+                                <a className="nm-btn text-xs" href={'/s/' + shop.slug}>
+                                    Verify OTP on Home to Shortlist
+                                </a>
+                            )}
+
+                            {product.available && product.purchase_url && (
+                                <a className="nm-btn-primary text-xs" href={product.purchase_url}>
+                                    <ShoppingBag size={15} /> Buy Online
+                                </a>
+                            )}
+
+                            {product.available && canUpiPay && (
+                                <button
+                                    type="button"
+                                    className="nm-btn text-xs font-extrabold"
+                                    onClick={() => setUpiOpen(true)}
+                                >
+                                    <QrCode size={15} style={{ color: shop.brand_colour }} /> UPI QR
                                 </button>
                             )}
                         </div>
@@ -1351,14 +1447,14 @@ export default function Product({
 
                     {/* Optional Enquiry / Hold Actions tucked neatly out of the primary flow */}
                     {product.available && (
-                        <details className="shop-panel">
-                            <summary className="cursor-pointer text-sm font-semibold text-[#4F474C]">
+                        <details className="nm-card-sm p-4">
+                            <summary className="cursor-pointer text-xs font-bold text-[#4F474C]">
                                 Need a hold or WhatsApp enquiry?
                             </summary>
                             <div className="shop-stack mt-3">
                                 <button
                                     type="button"
-                                    className="shop-secondary w-fit"
+                                    className="nm-btn w-fit text-xs"
                                     onClick={contact}
                                     disabled={!!action}
                                 >
@@ -1374,6 +1470,47 @@ export default function Product({
                         </details>
                     )}
                 </div>
+            </div>
+
+            {/* Screen 3 Mobile Sticky Dual CTA Bar */}
+            <div className="nm-bottom-bar mx-auto flex max-w-md items-center gap-2 p-2 md:hidden">
+                <a
+                    href="#try-on"
+                    className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full border border-[#E5DEC9] bg-[#FAF8F4] px-3 text-xs font-bold text-[#151817]"
+                >
+                    <Sparkles className="h-4 w-4" style={{ color: shop.brand_colour }} />
+                    <span>Try AI</span>
+                </a>
+                {itemState?.verified ? (
+                    <button
+                        type="button"
+                        onClick={() => void toggleItemReaction('cart')}
+                        className="inline-flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-bold shadow-xs"
+                        style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
+                    >
+                        <ShoppingBag className="h-4 w-4" />
+                        <span>{itemState.in_cart ? '✓ In Tray' : 'Add to Bag'}</span>
+                    </button>
+                ) : product.available && canUpiPay ? (
+                    <button
+                        type="button"
+                        onClick={() => setUpiOpen(true)}
+                        className="inline-flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-bold shadow-xs"
+                        style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
+                    >
+                        <QrCode className="h-4 w-4" />
+                        <span>Pay UPI QR</span>
+                    </button>
+                ) : (
+                    <a
+                        href="#try-on"
+                        className="inline-flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-bold shadow-xs"
+                        style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
+                    >
+                        <Camera className="h-4 w-4" />
+                        <span>Preview Look</span>
+                    </a>
+                )}
             </div>
 
             <CameraCaptureModal

@@ -1,16 +1,22 @@
 import { router } from '@inertiajs/react';
 import {
+    ArrowRight,
     Camera,
     CheckCircle2,
     ChevronDown,
     ChevronUp,
+    Compass,
+    Crown,
     DoorOpen,
+    Gem,
     Grid2x2,
     Heart,
+    Home,
     MessageCircle,
     QrCode,
     Search,
     ShieldCheck,
+    Shirt,
     ShoppingBag,
     SlidersHorizontal,
     Sparkles,
@@ -20,16 +26,18 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useState, type FormEvent } from 'react';
 import BarcodeScannerModal from '@/components/BarcodeScannerModal';
+import { KashiGhatWatermark } from '@/components/KashiMotifs';
 import ShowroomChatDock, {
     type CircleStatePayload,
     type FloorMessageItem,
     type SessionPreviewOption,
     type ShowroomVisitChatContext,
 } from '@/components/ShowroomChatDock';
-import SmartShowroomWizard, { type GarmentCatalogEntry } from '@/components/SmartShowroomWizard';
+import SmartShowroomWizard, { type AudienceKey, type GarmentCatalogEntry } from '@/components/SmartShowroomWizard';
 import { Pages, StorefrontLayout } from '@/components/ShowroomLayout';
 import UpiPaymentModal from '@/components/UpiPaymentModal';
 import {
+    brandText,
     displayPrice,
     isShopFeatureEnabled,
     shopRequest,
@@ -199,6 +207,8 @@ export default function Catalogue({
     const [maxPrice, setMaxPrice] = useState<number | null>(activeFilters.max_price);
     const [selectedColour, setSelectedColour] = useState<string>(activeFilters.colour || 'all');
     const [selectedCategory, setSelectedCategory] = useState<string>(activeFilters.category || 'all');
+    const [homeAudience, setHomeAudience] = useState<AudienceKey>('female');
+    const [searchQuery, setSearchQuery] = useState('');
 
     const [chatOpen, setChatOpen] = useState(false);
     const [cartOpen, setCartOpen] = useState(false);
@@ -425,33 +435,316 @@ export default function Catalogue({
         }
     };
 
-    const headerAction = visit ? (
-        <div className="flex items-center gap-1.5">
-            <button
-                type="button"
-                onClick={() => setCounterPassOpen(true)}
-                className="nm-btn min-h-[38px] px-3 py-1 text-xs"
-                title="Show Counter Pass QR"
-            >
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
-                <span className="font-mono">{visit.customer_code}</span>
-                <QrCode className="h-3.5 w-3.5 text-[#8B1E3F]" />
-            </button>
+    const accentContrast = brandText(shop.brand_colour);
+    const filteredVisibleProducts = searchQuery.trim()
+        ? products.data.filter((item) => {
+              const q = searchQuery.trim().toLowerCase();
+              return (
+                  item.name.toLowerCase().includes(q) ||
+                  item.code.toLowerCase().includes(q) ||
+                  (item.colour ?? '').toLowerCase().includes(q) ||
+                  (item.category ?? '').toLowerCase().includes(q)
+              );
+          })
+        : products.data;
+
+    const categoryCircleList: Array<{ key: string; label: string; badge: string }> = [
+        { key: 'all', label: 'All Craft', badge: '✦' },
+        { key: 'saree', label: 'Banarasi Saree', badge: 'साड़ी' },
+        { key: 'bridal_lehenga', label: 'Bridal Lehenga', badge: 'लहंगा' },
+        { key: 'salwar_suit', label: 'Salwar Suit', badge: 'सूट' },
+        { key: 'kurti', label: 'Kurti', badge: 'कुर्ती' },
+        { key: 'western', label: 'Suit & Indo', badge: 'शेरवानी' },
+        { key: 'other', label: 'Zari Other', badge: 'ज़री' },
+    ];
+
+    const heroFeatureProduct =
+        products.data.find((p) => p.has_photo !== false && Boolean(p.photo_url)) ?? products.data[0] ?? null;
+
+    const openCatalogueSection = (withFilters = false) => {
+        if (!catalogueEnabled) return;
+        setCatalogueOpen(true);
+        if (withFilters) {
+            setFiltersOpen(true);
+        }
+        window.setTimeout(() => {
+            document.getElementById('catalogue-drawer')?.scrollIntoView({ behavior: 'smooth' });
+        }, 80);
+    };
+
+    const headerAction = (
+        <div className="flex items-center gap-2">
+            {visit ? (
+                <>
+                    <button
+                        type="button"
+                        onClick={() => openCatalogueSection(false)}
+                        title="Liked Pieces"
+                        className="relative inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#E6DFD2] bg-white text-[#1A1718] shadow-xs transition hover:border-[#C89B2B]"
+                    >
+                        <Heart
+                            className={`h-4 w-4 ${visit.liked_codes.length > 0 ? 'fill-current text-rose-600' : ''}`}
+                        />
+                        {visit.liked_codes.length > 0 && (
+                            <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
+                                {visit.liked_codes.length}
+                            </span>
+                        )}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setCartOpen((v) => !v)}
+                        title="Showroom Tray"
+                        className="relative inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#E6DFD2] bg-white text-[#1A1718] shadow-xs transition hover:border-[#C89B2B]"
+                    >
+                        <ShoppingBag className="h-4 w-4" />
+                        {visit.cart_codes.length > 0 && (
+                            <span
+                                className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-extrabold"
+                                style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
+                            >
+                                {visit.cart_codes.length}
+                            </span>
+                        )}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setCounterPassOpen(true)}
+                        className="nm-btn min-h-[38px] px-2.5 py-1 text-xs"
+                        title="Show Counter Pass QR"
+                    >
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                        <span className="hidden font-mono sm:inline">{visit.customer_code}</span>
+                        <QrCode className="h-3.5 w-3.5" style={{ color: shop.brand_colour }} />
+                    </button>
+                </>
+            ) : (
+                <>
+                    {catalogueEnabled && (
+                        <button
+                            type="button"
+                            onClick={() => openCatalogueSection(false)}
+                            title="Browse Showroom"
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#E6DFD2] bg-white text-[#1A1718] shadow-xs"
+                        >
+                            <ShoppingBag className="h-4 w-4" />
+                        </button>
+                    )}
+                    {otpGateEnabled && (
+                        <button
+                            type="button"
+                            onClick={() => setOtpExpanded((v) => !v)}
+                            className="nm-btn-primary min-h-[38px] px-3.5 py-1 text-xs"
+                        >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            Get Pass
+                        </button>
+                    )}
+                </>
+            )}
         </div>
-    ) : otpGateEnabled ? (
-        <button
-            type="button"
-            onClick={() => setOtpExpanded((v) => !v)}
-            className="nm-btn min-h-[38px] px-3 py-1 text-xs text-[#8B1E3F]"
-        >
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
-            Get Pass
-        </button>
-    ) : null;
+    );
 
     return (
         <StorefrontLayout shop={shop} title="Smart Showroom" hideDefaultNav action={headerAction}>
-            <div className="space-y-4">
+            <div className="space-y-4 sm:space-y-5">
+                {/* Screen 1 Editorial Search + Filter Launcher */}
+                <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#77716B]" />
+                        <input
+                            type="search"
+                            value={searchQuery}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setSearchQuery(val);
+                                if (val.trim() && catalogueEnabled && !catalogueOpen) {
+                                    setCatalogueOpen(true);
+                                }
+                            }}
+                            placeholder="Search Banarasi sarees, shades, codes…"
+                            className="w-full rounded-2xl border border-[#E6DFD2] bg-white py-2.5 pr-9 pl-10 text-xs font-medium text-[#151817] placeholder-[#8A837B] shadow-xs focus:border-[#C89B2B] focus:outline-none sm:text-sm"
+                        />
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                onClick={() => setSearchQuery('')}
+                                aria-label="Clear search"
+                                className="absolute top-1/2 right-3 -translate-y-1/2 text-[#8A837B] hover:text-[#151817]"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        )}
+                    </div>
+                    {catalogueEnabled && (
+                        <button
+                            type="button"
+                            onClick={() => openCatalogueSection(true)}
+                            aria-label="Open showroom filters"
+                            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl shadow-sm transition active:scale-95"
+                            style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
+                        >
+                            <SlidersHorizontal className="h-4 w-4" />
+                        </button>
+                    )}
+                </div>
+
+                {/* Screen 1 Segmented Audience Pills (Women | Men | Teen | Kids) */}
+                <div className="grid grid-cols-4 gap-2">
+                    {(
+                        [
+                            { key: 'female', label: 'Women' },
+                            { key: 'male', label: 'Men' },
+                            { key: 'teenage', label: 'Teen' },
+                            { key: 'kids', label: 'Kids' },
+                        ] as Array<{ key: AudienceKey; label: string }>
+                    ).map((pill) => {
+                        const active = homeAudience === pill.key;
+                        return (
+                            <button
+                                key={pill.key}
+                                type="button"
+                                onClick={() => {
+                                    setHomeAudience(pill.key);
+                                    document.getElementById('tryon-studio')?.scrollIntoView({ behavior: 'smooth' });
+                                }}
+                                className={`rounded-2xl py-2.5 text-center text-xs font-bold transition sm:text-sm ${
+                                    active
+                                        ? 'shadow-sm'
+                                        : 'border border-[#EAE3D5] bg-white text-[#23201E] hover:border-[#C89B2B]/50'
+                                }`}
+                                style={active ? { backgroundColor: shop.brand_colour, color: accentContrast } : undefined}
+                            >
+                                {pill.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {/* Screen 1 Editorial Hero Card with Varanasi / Kashi Ghat Heritage Motifs */}
+                <section className="relative overflow-hidden rounded-[1.75rem] border border-[#E2DCCE] bg-gradient-to-br from-[#E8EFEA] via-[#F7F4EB] to-[#EFE6D6] p-4 shadow-sm sm:p-6">
+                    <KashiGhatWatermark
+                        className="pointer-events-none absolute inset-0 h-full w-full opacity-95"
+                        colour={shop.brand_colour}
+                    />
+                    <div className="relative z-10 flex items-center justify-between gap-4">
+                        <div className="min-w-0 flex-1 space-y-2.5">
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C89B2B]/35 bg-white/90 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#5A4722] shadow-2xs">
+                                <Compass className="h-3 w-3 text-[#C89B2B]" />
+                                Kashi Craft · Dashashwamedh Edit
+                            </span>
+                            <h1 className="font-[var(--font-display)] text-xl leading-tight font-extrabold text-[#122620] sm:text-3xl">
+                                Kashi Heritage &amp; AI Drape Studio
+                            </h1>
+                            <p className="max-w-md text-xs leading-relaxed text-[#42504A] sm:text-sm">
+                                Discover handloom kadwa weaves, preview sarees or 3-piece suits in AI, and share privately
+                                with family.
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        document.getElementById('tryon-studio')?.scrollIntoView({ behavior: 'smooth' })
+                                    }
+                                    className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold shadow-sm transition active:scale-95 sm:px-5 sm:py-2.5 sm:text-sm"
+                                    style={{ backgroundColor: shop.brand_colour, color: accentContrast }}
+                                >
+                                    <Sparkles className="h-3.5 w-3.5" />
+                                    Try AI Studio
+                                </button>
+                                {catalogueEnabled && (
+                                    <button
+                                        type="button"
+                                        onClick={() => openCatalogueSection(false)}
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D0BE] bg-white/95 px-4 py-2 text-xs font-bold text-[#141716] shadow-2xs transition hover:border-[#C89B2B] sm:text-sm"
+                                    >
+                                        Browse All ({products.total})
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {heroFeatureProduct && (
+                            <a
+                                href={heroFeatureProduct.url}
+                                className="group relative hidden h-36 w-28 shrink-0 overflow-hidden rounded-t-full rounded-b-2xl border-2 border-white bg-[#E3EAE5] shadow-md min-[380px]:block sm:h-48 sm:w-36"
+                            >
+                                <img
+                                    src={heroFeatureProduct.photo_url}
+                                    alt={heroFeatureProduct.name}
+                                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                />
+                                <span className="absolute right-1.5 bottom-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[9px] font-bold text-[#122620] shadow-xs">
+                                    {displayPrice(heroFeatureProduct.price_inr)}
+                                </span>
+                            </a>
+                        )}
+                    </div>
+                </section>
+
+                {/* Screen 1 Horizontal Category Circles Strip */}
+                {catalogueEnabled && (
+                    <section className="space-y-2.5">
+                        <div className="flex items-center justify-between px-0.5">
+                            <h2 className="text-sm font-extrabold text-[#151817] sm:text-base">
+                                Kashi Weaves &amp; Categories
+                            </h2>
+                            <button
+                                type="button"
+                                onClick={() => openCatalogueSection(false)}
+                                className="inline-flex items-center gap-1 text-xs font-bold hover:underline"
+                                style={{ color: shop.brand_colour }}
+                            >
+                                See all <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+
+                        <div className="flex gap-3 overflow-x-auto pb-1.5">
+                            {categoryCircleList.map((cat) => {
+                                const isActive = selectedCategory === cat.key && catalogueOpen;
+                                return (
+                                    <button
+                                        key={cat.key}
+                                        type="button"
+                                        onClick={() => {
+                                            setCatalogueOpen(true);
+                                            applyFilters(minPrice, maxPrice, selectedColour, cat.key);
+                                        }}
+                                        className="flex w-16 shrink-0 flex-col items-center gap-1.5 text-center sm:w-20"
+                                    >
+                                        <span
+                                            className={`flex h-14 w-14 items-center justify-center rounded-full border text-sm font-bold transition sm:h-16 sm:w-16 ${
+                                                isActive
+                                                    ? 'shadow-sm ring-2 ring-[#C89B2B]/50'
+                                                    : 'border-[#E6E0D4] bg-[#EEF2EF] text-[#1A2D26] hover:border-[#C89B2B]'
+                                            }`}
+                                            style={
+                                                isActive
+                                                    ? { backgroundColor: shop.brand_colour, color: accentContrast }
+                                                    : undefined
+                                            }
+                                        >
+                                            {cat.key === 'all' ? (
+                                                <Sparkles className="h-5 w-5" />
+                                            ) : cat.key === 'bridal_lehenga' ? (
+                                                <Crown className="h-5 w-5" />
+                                            ) : cat.key === 'saree' ? (
+                                                <Gem className="h-5 w-5" />
+                                            ) : (
+                                                <Shirt className="h-5 w-5" />
+                                            )}
+                                        </span>
+                                        <span className="line-clamp-1 text-[11px] font-semibold text-[#2A2623]">
+                                            {cat.label}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </section>
+                )}
+
                 {/* Live Trial Room Assignment Banner */}
                 {visit && visit.trial_room_status && visit.trial_room_status !== 'none' && (
                     <div
@@ -460,7 +753,7 @@ export default function Catalogue({
                         }`}
                     >
                         <span className="inline-flex items-center gap-2">
-                            <DoorOpen className="h-4 w-4 text-[#8B1E3F]" />
+                            <DoorOpen className="h-4 w-4" style={{ color: shop.brand_colour }} />
                             {visit.trial_room_status === 'ready'
                                 ? `${visit.trial_room || 'Trial Cabin'} is READY! Your ${visit.cart_codes.length} shortlisted piece(s) are waiting.`
                                 : visit.trial_room_status === 'in_room'
@@ -583,6 +876,8 @@ export default function Catalogue({
                         hasSessionSelfie={Boolean(visit?.has_session_selfie)}
                         sessionSelfieUrl={visit?.session_selfie_url ?? null}
                         circleState={circleState}
+                        preferredAudience={homeAudience}
+                        onAudienceChange={setHomeAudience}
                         onCircleUpdated={(nextCircle, roomType) => {
                             setCircleState(nextCircle);
                             if (familyChatEnabled) {
@@ -874,16 +1169,94 @@ export default function Catalogue({
                     </section>
                 )}
 
+                {/* Screen 1 Concise "Trending Now" Spotlight (2 cards; Full Catalogue stays behind the button) */}
+                {catalogueEnabled && !catalogueOpen && products.data.length > 0 && (
+                    <section className="space-y-3">
+                        <div className="flex items-center justify-between px-0.5">
+                            <div>
+                                <h2 className="text-sm font-extrabold text-[#151817] sm:text-base">
+                                    Trending in Varanasi
+                                </h2>
+                                <p className="text-[11px] text-[#6E6760]">
+                                    Tap any piece to view details or try in AI
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => openCatalogueSection(false)}
+                                className="inline-flex items-center gap-1 text-xs font-bold hover:underline"
+                                style={{ color: shop.brand_colour }}
+                            >
+                                See all ({products.total}) <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+                            {products.data.slice(0, 3).map((p) => {
+                                const isLiked = visit?.liked_codes.includes(p.code) ?? false;
+                                return (
+                                    <div
+                                        key={p.code}
+                                        className="group overflow-hidden rounded-[1.35rem] border border-[#EAE4D8] bg-white p-2 shadow-xs transition hover:shadow-md"
+                                    >
+                                        <div className="relative overflow-hidden rounded-[1rem] bg-[#F2EFE8]">
+                                            <a href={p.url} className="block aspect-[3/4]">
+                                                <img
+                                                    src={p.photo_url}
+                                                    alt={p.name}
+                                                    loading="lazy"
+                                                    className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                                                />
+                                            </a>
+                                            <button
+                                                type="button"
+                                                disabled={togglingCode === `${p.code}:like`}
+                                                onClick={() => void toggleProductAction(p.code, 'like')}
+                                                aria-label={`Like ${p.name}`}
+                                                className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/95 text-[#1A1718] shadow-xs"
+                                            >
+                                                <Heart
+                                                    className={`h-3.5 w-3.5 ${
+                                                        isLiked ? 'fill-rose-600 text-rose-600' : ''
+                                                    }`}
+                                                />
+                                            </button>
+                                            <span className="absolute bottom-2 left-2 rounded-full bg-white/95 px-2.5 py-0.5 text-[10px] font-bold text-[#141716] shadow-xs">
+                                                {p.category ? p.category.replace('_', ' ') : 'Kashi Weave'}
+                                            </span>
+                                        </div>
+                                        <div className="mt-2 px-1 pb-1">
+                                            <a
+                                                href={p.url}
+                                                className="line-clamp-1 block text-xs font-bold text-[#151817] hover:underline sm:text-sm"
+                                            >
+                                                {p.name}
+                                            </a>
+                                            <div className="mt-0.5 flex items-center justify-between gap-1">
+                                                <strong className="text-xs font-extrabold text-[#151817] sm:text-sm">
+                                                    {displayPrice(p.price_inr)}
+                                                </strong>
+                                                <span className="font-mono text-[10px] text-[#787067]">{p.code}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </section>
+                )}
+
                 {/* SHOWROOM CATALOGUE (Opened Behind the Button!) */}
                 {catalogueEnabled && catalogueOpen && (
                     <section id="catalogue-drawer" className="nm-card space-y-4 p-4 sm:p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                                <h2 className="font-[var(--font-display)] text-lg font-bold text-[#141115]">
-                                    Showroom Catalogue ({products.total})
+                                <h2 className="font-[var(--font-display)] text-lg font-extrabold text-[#151817]">
+                                    Showroom Catalogue ({filteredVisibleProducts.length}
+                                    {filteredVisibleProducts.length !== products.total ? ` of ${products.total}` : ''})
                                 </h2>
-                                <p className="text-xs text-[#6B6168]">
-                                    Tap any piece to inspect, shortlist, or try on
+                                <p className="text-xs text-[#6B645E]">
+                                    Tap any garment to inspect craft details, shortlist, or drape in AI
                                 </p>
                             </div>
 
@@ -894,7 +1267,7 @@ export default function Catalogue({
                                     onClick={() => setFiltersOpen((v) => !v)}
                                     className="nm-btn min-h-[38px] px-3 py-1 text-xs"
                                 >
-                                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                    <SlidersHorizontal className="h-3.5 w-3.5" style={{ color: shop.brand_colour }} />
                                     Filters
                                 </button>
                                 {wizardEnabled && (
@@ -909,6 +1282,50 @@ export default function Catalogue({
                                 )}
                             </div>
                         </div>
+
+                        {/* Screen 2 Horizontal Category Pill Row (All | Saree | Lehenga | ...) */}
+                        {filterOptions.categories.length > 0 && (
+                            <div className="flex gap-2 overflow-x-auto pb-1">
+                                <button
+                                    type="button"
+                                    onClick={() => applyFilters(minPrice, maxPrice, selectedColour, 'all')}
+                                    className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                                        selectedCategory === 'all'
+                                            ? 'shadow-xs'
+                                            : 'border border-[#E6DFD2] bg-white text-[#4A4540]'
+                                    }`}
+                                    style={
+                                        selectedCategory === 'all'
+                                            ? { backgroundColor: shop.brand_colour, color: accentContrast }
+                                            : undefined
+                                    }
+                                >
+                                    All
+                                </button>
+                                {filterOptions.categories.map((cat) => {
+                                    const active = selectedCategory === cat;
+                                    return (
+                                        <button
+                                            key={cat}
+                                            type="button"
+                                            onClick={() => applyFilters(minPrice, maxPrice, selectedColour, cat)}
+                                            className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-bold capitalize transition ${
+                                                active
+                                                    ? 'shadow-xs'
+                                                    : 'border border-[#E6DFD2] bg-white text-[#4A4540]'
+                                            }`}
+                                            style={
+                                                active
+                                                    ? { backgroundColor: shop.brand_colour, color: accentContrast }
+                                                    : undefined
+                                            }
+                                        >
+                                            {cat.replace('_', ' ')}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
 
                         {/* Collapsible Clean Filters */}
                         {filtersOpen && (
@@ -1024,14 +1441,14 @@ export default function Catalogue({
                             </div>
                         )}
 
-                        {/* Tactile Soft-UI + Material Product Grid */}
-                        {!products.total ? (
+                        {/* Screen 2 Clean Editorial 2-Col / 3-Col Product Grid */}
+                        {filteredVisibleProducts.length === 0 ? (
                             <p className="nm-inset p-6 text-center text-xs text-[#6B6168]">
-                                No available pieces match your selected filters right now.
+                                No available pieces match your selected search or filters right now.
                             </p>
                         ) : (
                             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
-                                {products.data.map((p) => {
+                                {filteredVisibleProducts.map((p) => {
                                     const isLiked = visit?.liked_codes.includes(p.code) ?? false;
                                     const inCart = visit?.cart_codes.includes(p.code) ?? false;
                                     const lowStock =
@@ -1042,78 +1459,86 @@ export default function Catalogue({
                                     return (
                                         <div
                                             key={p.code}
-                                            className="nm-card-sm flex flex-col justify-between overflow-hidden p-2.5 sm:p-3"
+                                            className="group flex flex-col justify-between overflow-hidden rounded-[1.35rem] border border-[#EAE4D8] bg-white p-2 shadow-xs transition hover:shadow-md sm:p-2.5"
                                         >
                                             <div>
-                                                <a
-                                                    href={p.url}
-                                                    className="relative block overflow-hidden rounded-2xl bg-[#161013]"
-                                                >
-                                                    <img
-                                                        className="h-44 w-full object-contain sm:h-56"
-                                                        src={p.photo_url}
-                                                        loading="lazy"
-                                                        alt={p.name}
-                                                    />
-                                                    {lowStock && (
-                                                        <span className="absolute top-2 left-2 rounded-full bg-amber-500/95 px-2 py-0.5 text-[10px] font-extrabold text-black">
-                                                            Only {p.stock_qty} left
-                                                        </span>
-                                                    )}
-                                                </a>
+                                                <div className="relative overflow-hidden rounded-[1rem] bg-[#F2EFE8]">
+                                                    <a href={p.url} className="block aspect-[3/4]">
+                                                        <img
+                                                            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                                                            src={p.photo_url}
+                                                            loading="lazy"
+                                                            alt={p.name}
+                                                        />
+                                                    </a>
+                                                    <button
+                                                        type="button"
+                                                        disabled={togglingCode === `${p.code}:like`}
+                                                        onClick={() => void toggleProductAction(p.code, 'like')}
+                                                        aria-label={`Like ${p.name}`}
+                                                        className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/95 text-[#1A1718] shadow-xs transition active:scale-95"
+                                                    >
+                                                        <Heart
+                                                            className={`h-3.5 w-3.5 ${
+                                                                isLiked ? 'fill-rose-600 text-rose-600' : ''
+                                                            }`}
+                                                        />
+                                                    </button>
+                                                    <span
+                                                        className={`absolute bottom-2 left-2 rounded-full px-2.5 py-0.5 text-[10px] font-bold shadow-xs ${
+                                                            lowStock
+                                                                ? 'bg-amber-400 text-[#151817]'
+                                                                : 'bg-white/95 text-[#151817]'
+                                                        }`}
+                                                    >
+                                                        {lowStock
+                                                            ? `Only ${p.stock_qty} left`
+                                                            : p.colour || p.category?.replace('_', ' ') || 'Kashi Weave'}
+                                                    </span>
+                                                </div>
 
-                                                <div className="mt-2.5 space-y-1">
-                                                    <div className="flex items-start justify-between gap-1.5">
-                                                        <p className="font-mono text-[10px] font-bold text-[#8B1E3F]">
-                                                            {p.code}
-                                                        </p>
-                                                        <strong className="shrink-0 text-xs font-extrabold text-[#141115] sm:text-sm">
-                                                            {displayPrice(p.price_inr)}
-                                                        </strong>
-                                                    </div>
+                                                <div className="mt-2.5 space-y-0.5 px-1">
                                                     <a
                                                         href={p.url}
-                                                        className="line-clamp-2 block text-xs font-bold text-[#141115] hover:text-[#8B1E3F] sm:text-sm"
+                                                        className="line-clamp-1 block text-xs font-bold text-[#151817] hover:underline sm:text-sm"
                                                     >
                                                         {p.name}
                                                     </a>
+                                                    <div className="flex items-center justify-between gap-1.5">
+                                                        <strong className="text-xs font-extrabold text-[#151817] sm:text-sm">
+                                                            {displayPrice(p.price_inr)}
+                                                        </strong>
+                                                        <span className="font-mono text-[10px] font-semibold text-[#7A7167]">
+                                                            {p.code}
+                                                        </span>
+                                                    </div>
                                                 </div>
                                             </div>
 
-                                            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                                                <button
-                                                    type="button"
-                                                    disabled={togglingCode === `${p.code}:like`}
-                                                    onClick={() => void toggleProductAction(p.code, 'like')}
-                                                    aria-label={`Like ${p.name}`}
-                                                    className="nm-btn min-h-[36px] px-2.5 py-1 text-[11px]"
-                                                >
-                                                    <Heart
-                                                        className={`h-3.5 w-3.5 ${
-                                                            isLiked ? 'fill-[#8B1E3F] text-[#8B1E3F]' : ''
-                                                        }`}
-                                                    />
-                                                </button>
-
+                                            <div className="mt-2.5 flex items-center gap-1.5 px-0.5 pb-0.5">
                                                 <button
                                                     type="button"
                                                     disabled={togglingCode === `${p.code}:cart`}
                                                     onClick={() => void toggleProductAction(p.code, 'cart')}
-                                                    className={`min-h-[36px] flex-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                                                        inCart
-                                                            ? 'bg-[#141115] text-white'
-                                                            : 'nm-btn-primary min-h-[36px] py-1'
+                                                    className={`min-h-[34px] flex-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                                                        inCart ? 'bg-[#141716] text-white' : 'shadow-xs'
                                                     }`}
+                                                    style={
+                                                        !inCart
+                                                            ? { backgroundColor: shop.brand_colour, color: accentContrast }
+                                                            : undefined
+                                                    }
                                                 >
-                                                    {inCart ? 'In Tray' : '+ Tray'}
+                                                    {inCart ? '✓ In Tray' : '+ Add Tray'}
                                                 </button>
 
                                                 <a
-                                                    href={p.url}
-                                                    className="nm-btn min-h-[36px] px-2.5 py-1 text-[11px]"
-                                                    title="Open Try-On Page"
+                                                    href={`${p.url}#try-on`}
+                                                    className="inline-flex h-[34px] items-center justify-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FAF8F4] px-2.5 text-[11px] font-bold text-[#151817] hover:border-[#C89B2B]"
+                                                    title="Open AI Try-On Page"
                                                 >
-                                                    <Sparkles className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                                    <Sparkles className="h-3.5 w-3.5" style={{ color: shop.brand_colour }} />
+                                                    <span className="hidden sm:inline">Try AI</span>
                                                 </a>
                                             </div>
                                         </div>
@@ -1127,21 +1552,27 @@ export default function Catalogue({
                 )}
             </div>
 
-            {/* Mobile-First Tactile Bottom Navigation Bar */}
-            <nav aria-label="Quick showroom actions" className="nm-bottom-bar mx-auto max-w-lg px-2 py-1.5">
+            {/* Screen 1 & 2 Floating White Pill Bottom Navigation Dock */}
+            <nav aria-label="Quick showroom actions" className="nm-bottom-bar mx-auto max-w-md px-2 py-1.5">
                 <div className="flex items-center justify-around gap-1">
-                    {wizardEnabled && (
-                        <button
-                            type="button"
-                            onClick={() => {
-                                document.getElementById('tryon-studio')?.scrollIntoView({ behavior: 'smooth' });
-                            }}
-                            className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold text-[#141115] active:bg-black/5"
-                        >
-                            <Sparkles className="h-4 w-4 text-[#8B1E3F]" />
-                            <span>Try-On</span>
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setCartOpen(false);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[10px] font-bold transition ${
+                            !catalogueOpen && !cartOpen && !chatOpen ? 'shadow-xs' : 'text-[#2C2824]'
+                        }`}
+                        style={
+                            !catalogueOpen && !cartOpen && !chatOpen
+                                ? { backgroundColor: shop.brand_colour, color: accentContrast }
+                                : undefined
+                        }
+                    >
+                        <Home className="h-4 w-4" />
+                        <span>Home</span>
+                    </button>
 
                     {catalogueEnabled && (
                         <button
@@ -1159,9 +1590,14 @@ export default function Catalogue({
                                     return next;
                                 });
                             }}
-                            className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold ${
-                                catalogueOpen ? 'bg-[#8B1E3F] text-white' : 'text-[#141115]'
+                            className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[10px] font-bold transition ${
+                                catalogueOpen && !cartOpen && !chatOpen ? 'shadow-xs' : 'text-[#2C2824]'
                             }`}
+                            style={
+                                catalogueOpen && !cartOpen && !chatOpen
+                                    ? { backgroundColor: shop.brand_colour, color: accentContrast }
+                                    : undefined
+                            }
                         >
                             <Grid2x2 className="h-4 w-4" />
                             <span>Catalogue</span>
@@ -1177,9 +1613,10 @@ export default function Catalogue({
                             }
                             setCartOpen((v) => !v);
                         }}
-                        className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold ${
-                            cartOpen ? 'bg-[#8B1E3F] text-white' : 'text-[#141115]'
+                        className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[10px] font-bold transition ${
+                            cartOpen ? 'shadow-xs' : 'text-[#2C2824]'
                         }`}
+                        style={cartOpen ? { backgroundColor: shop.brand_colour, color: accentContrast } : undefined}
                     >
                         <ShoppingBag className="h-4 w-4" />
                         <span>Tray {visit ? `(${visit.cart_codes.length})` : ''}</span>
@@ -1195,9 +1632,10 @@ export default function Catalogue({
                                 }
                                 setChatOpen((v) => !v);
                             }}
-                            className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-bold ${
-                                chatOpen ? 'bg-[#8B1E3F] text-white' : 'text-[#141115]'
+                            className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[10px] font-bold transition ${
+                                chatOpen ? 'shadow-xs' : 'text-[#2C2824]'
                             }`}
+                            style={chatOpen ? { backgroundColor: shop.brand_colour, color: accentContrast } : undefined}
                         >
                             <MessageCircle className="h-4 w-4" />
                             <span>Chats</span>

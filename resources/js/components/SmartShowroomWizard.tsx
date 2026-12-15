@@ -69,6 +69,8 @@ interface SmartShowroomWizardProps {
     hasSessionSelfie?: boolean;
     sessionSelfieUrl?: string | null;
     circleState?: CircleStatePayload | null;
+    preferredAudience?: AudienceKey;
+    onAudienceChange?: (next: AudienceKey) => void;
     onCircleUpdated?: (next: CircleStatePayload, roomType: 'group' | 'direct') => void;
     onOpenChat?: (roomType: 'group' | 'direct') => void;
     onSessionPreviewsAdded?: (items: SessionPreviewOption[]) => void;
@@ -92,6 +94,8 @@ export default function SmartShowroomWizard({
     hasSessionSelfie = false,
     sessionSelfieUrl = null,
     circleState = null,
+    preferredAudience,
+    onAudienceChange,
     onCircleUpdated,
     onOpenChat,
     onSessionPreviewsAdded,
@@ -107,7 +111,13 @@ export default function SmartShowroomWizard({
     const [scannerTargetSlot, setScannerTargetSlot] = useState<'main' | 0 | 1 | 2>('main');
 
     // Step 2: Audience
-    const [audience, setAudience] = useState<AudienceKey>('female');
+    const [audience, setAudience] = useState<AudienceKey>(preferredAudience ?? 'female');
+
+    useEffect(() => {
+        if (preferredAudience && preferredAudience !== audience) {
+            setAudience(preferredAudience);
+        }
+    }, [preferredAudience]);
 
     // Step 3: Dropdown or Custom Type Garment + Smart Capture Mode
     const matchingGarments = garmentCatalog.filter((g) => g.audiences.includes(audience));
@@ -612,7 +622,10 @@ export default function SmartShowroomWizard({
                                 <button
                                     key={card.key}
                                     type="button"
-                                    onClick={() => setAudience(card.key)}
+                                    onClick={() => {
+                                        setAudience(card.key);
+                                        onAudienceChange?.(card.key);
+                                    }}
                                     className={`rounded-2xl p-3 text-left transition active:scale-[0.98] ${
                                         active
                                             ? 'nm-btn-primary flex-col items-start justify-start rounded-2xl'

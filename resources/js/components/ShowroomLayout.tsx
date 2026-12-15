@@ -1,6 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
 import { Lock, Store } from 'lucide-react';
 import type { CSSProperties, PropsWithChildren, ReactNode } from 'react';
+import { KashiArchCrest, KashiZariDivider } from '@/components/KashiMotifs';
 import { brandText, type ShopBrand, type ShopPage } from '@/lib/showroom';
 
 export function Field({ title, children }: PropsWithChildren<{ title: string }>) {
@@ -64,14 +65,14 @@ export function StorefrontLayout({
             <header className="storefront-header">
                 <div>
                     <a href={'/s/' + shop.slug} className="store-brand text-base sm:text-xl">
-                        <span className="store-monogram shadow-sm">{shop.name.trim().charAt(0)}</span>
+                        <span className="store-monogram h-9 w-9 shrink-0 shadow-sm">
+                            <KashiArchCrest className="h-5 w-5" />
+                        </span>
                         <span className="flex min-w-0 flex-col leading-tight">
-                            <span className="truncate">{shop.name}</span>
-                            {shop.brand_tagline && (
-                                <span className="hidden truncate text-[11px] font-medium opacity-70 sm:block">
-                                    {shop.brand_tagline}
-                                </span>
-                            )}
+                            <span className="truncate font-bold text-[#141716]">{shop.name}</span>
+                            <span className="truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7D6E5D]">
+                                {shop.brand_tagline || 'Varanasi Craft · Smart Showroom'}
+                            </span>
                         </span>
                     </a>
                     {action ??
@@ -83,17 +84,20 @@ export function StorefrontLayout({
                 </div>
             </header>
             <main className="storefront-content">{children}</main>
-            <footer className="storefront-footer flex flex-wrap items-center justify-between gap-2 pb-24 sm:pb-8">
-                <span>Smart Showroom powered by Curate AI</span>
-                <span
-                    className="nm-card-sm inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold text-emerald-800"
-                    title="Your photos, try-on looks, chats and phone number are encrypted with AES-256 and never shown to floor staff."
-                >
-                    <Lock size={11} /> AES-256 Encrypted · Private
-                </span>
-                <a href="/login" className="font-semibold text-[#8B1E3F] hover:underline">
-                    Admin / Staff Login
-                </a>
+            <footer className="storefront-footer pb-24 sm:pb-8">
+                <KashiZariDivider className="mb-4 h-3 w-full" />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">Smart Showroom powered by Curate AI · Kashi Edition</span>
+                    <span
+                        className="nm-card-sm inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold text-emerald-800"
+                        title="Your photos, try-on looks, chats and phone number are encrypted with AES-256 and never shown to floor staff."
+                    >
+                        <Lock size={11} /> AES-256 Encrypted · Private
+                    </span>
+                    <a href="/login" className="font-semibold hover:underline" style={{ color: shop.brand_colour }}>
+                        Admin / Staff Login
+                    </a>
+                </div>
             </footer>
         </div>
     );
