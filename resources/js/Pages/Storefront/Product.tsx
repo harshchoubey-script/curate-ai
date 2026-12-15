@@ -17,6 +17,7 @@ import {
     Wand2,
 } from 'lucide-react';
 import CameraCaptureModal, { type CameraTarget } from '@/components/CameraCaptureModal';
+import CircleShareActions, { type SharedRoomSummary } from '@/components/CircleShareActions';
 import { Field, StorefrontLayout } from '@/components/ShowroomLayout';
 import ShowroomChatDock, {
     type CircleStatePayload,
@@ -175,6 +176,7 @@ export default function Product({
     const [chatFocusKey, setChatFocusKey] = useState(0);
     const [circleShareBusy, setCircleShareBusy] = useState<string>('');
     const [circleShareNote, setCircleShareNote] = useState('');
+    const [sharedCircleRoom, setSharedCircleRoom] = useState<SharedRoomSummary | null>(null);
     const [otpPromptOpen, setOtpPromptOpen] = useState(false);
     const [otpPhone, setOtpPhone] = useState('');
     const [otpName, setOtpName] = useState('');
@@ -570,6 +572,7 @@ export default function Product({
         }
         setCircleShareBusy(roomType);
         setCircleShareNote('');
+        setSharedCircleRoom(null);
         try {
             let currentRooms = circleState?.rooms ?? [];
             if (currentRooms.length === 0) {
@@ -594,12 +597,17 @@ export default function Product({
                     }),
                 },
             );
+            const updatedTarget = updated.rooms.find((r) => r.id === targetRoom.id) ?? targetRoom;
             setCircleState(updated);
-            setCircleShareNote(`Sent to "${targetRoom.name}"! Opening chat & invite link…`);
+            setCircleShareNote('');
+            setSharedCircleRoom({
+                name: updatedTarget.name,
+                inviteUrl: updatedTarget.invite_url,
+                roomType,
+            });
             setChatTab('circle');
             setChatRoomType(roomType);
             setChatFocusKey((k) => k + 1);
-            setChatOpen(true);
         } catch (ex) {
             setError((ex as Error).message);
         } finally {
@@ -1086,9 +1094,15 @@ export default function Product({
                                                 : 'Send to 1-on-1 Side Chat'}
                                         </button>
                                     </div>
-                                    {circleShareNote && (
+                                    {sharedCircleRoom ? (
+                                        <CircleShareActions
+                                            room={sharedCircleRoom}
+                                            shopName={shop.name}
+                                            onOpenChat={(rt) => openChatPanel('circle', rt)}
+                                        />
+                                    ) : circleShareNote ? (
                                         <p className="font-semibold text-emerald-700">{circleShareNote}</p>
-                                    )}
+                                    ) : null}
                                 </div>
 
                                 <div className="nm-card-sm space-y-2 p-3 text-xs">

@@ -14,6 +14,7 @@ import {
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import BarcodeScannerModal from '@/components/BarcodeScannerModal';
 import CameraCaptureModal, { type CameraTarget } from '@/components/CameraCaptureModal';
+import CircleShareActions, { type SharedRoomSummary } from '@/components/CircleShareActions';
 import type { CircleStatePayload, SessionPreviewOption } from '@/components/ShowroomChatDock';
 import TryOnComparisonPanel, { ZoomableImageFrame } from '@/components/TryOnComparisonPanel';
 import UpiPaymentModal from '@/components/UpiPaymentModal';
@@ -69,6 +70,7 @@ interface SmartShowroomWizardProps {
     sessionSelfieUrl?: string | null;
     circleState?: CircleStatePayload | null;
     onCircleUpdated?: (next: CircleStatePayload, roomType: 'group' | 'direct') => void;
+    onOpenChat?: (roomType: 'group' | 'direct') => void;
     onSessionPreviewsAdded?: (items: SessionPreviewOption[]) => void;
     onToggleCart?: (code: string) => Promise<void> | void;
     onVisitUpdated?: (visit: unknown) => void;
@@ -91,6 +93,7 @@ export default function SmartShowroomWizard({
     sessionSelfieUrl = null,
     circleState = null,
     onCircleUpdated,
+    onOpenChat,
     onSessionPreviewsAdded,
     onToggleCart,
     onVisitUpdated,
@@ -149,6 +152,7 @@ export default function SmartShowroomWizard({
     const [generatedItems, setGeneratedItems] = useState<GeneratedBatchItem[]>([]);
     const [shareBusy, setShareBusy] = useState('');
     const [shareMsg, setShareMsg] = useState('');
+    const [sharedRoomCard, setSharedRoomCard] = useState<SharedRoomSummary | null>(null);
 
     // Step 5: Purchase Confirmation + UPI QR Modal
     const [selectedBuyCodes, setSelectedBuyCodes] = useState<string[]>([]);
@@ -435,6 +439,7 @@ export default function SmartShowroomWizard({
 
         setShareBusy(roomType);
         setShareMsg('');
+        setSharedRoomCard(null);
         try {
             let rooms = circleState?.rooms ?? [];
             if (rooms.length === 0) {
@@ -472,7 +477,13 @@ export default function SmartShowroomWizard({
                     },
                 );
             }
-            setShareMsg(`Shared privately to "${targetRoom.name}"! (Never visible to shop staff)`);
+            const updatedTarget = updated.rooms.find((r) => r.id === targetRoom.id) ?? targetRoom;
+            setShareMsg('');
+            setSharedRoomCard({
+                name: updatedTarget.name,
+                inviteUrl: updatedTarget.invite_url,
+                roomType,
+            });
             onCircleUpdated?.(updated, roomType);
         } catch (ex) {
             setGenError((ex as Error).message);
@@ -1070,7 +1081,15 @@ export default function SmartShowroomWizard({
                         )}
                     </div>
 
-                    {shareMsg && <p className="text-xs font-bold text-emerald-800">{shareMsg}</p>}
+                    {sharedRoomCard ? (
+                        <CircleShareActions
+                            room={sharedRoomCard}
+                            shopName={shop.name}
+                            onOpenChat={onOpenChat}
+                        />
+                    ) : shareMsg ? (
+                        <p className="text-xs font-bold text-emerald-800">{shareMsg}</p>
+                    ) : null}
 
                     {hasPendingPreviews && (
                         <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">

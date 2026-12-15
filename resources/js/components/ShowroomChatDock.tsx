@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import {
+    ArrowLeft,
     Check,
     Columns2,
     Copy,
@@ -214,6 +215,7 @@ export default function ShowroomChatDock({
     const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
     const [compareTitle, setCompareTitle] = useState('');
     const [creatingRoom, setCreatingRoom] = useState(false);
+    const [inviteOpen, setInviteOpen] = useState(false);
     const [newRoomName, setNewRoomName] = useState('');
     const [newRoomType, setNewRoomType] = useState<'group' | 'direct'>('direct');
     const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -725,15 +727,30 @@ export default function ShowroomChatDock({
             <div className="space-y-2 border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#141115]">
-                        Chat 2 · Family Group &amp; 1-on-1 Side Chat
+                        Family Group &amp; 1-on-1 Side Chat
                     </p>
-                    <button
-                        type="button"
-                        onClick={() => setCreatingRoom((v) => !v)}
-                        className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] shadow-2xs hover:bg-[#FDF7F8]"
-                    >
-                        <Plus className="h-3 w-3" /> New Room
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                        {activeRoom && (
+                            <button
+                                type="button"
+                                onClick={() => setInviteOpen((v) => !v)}
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold shadow-2xs transition ${
+                                    inviteOpen
+                                        ? 'bg-[#8B1E3F] text-white'
+                                        : 'bg-white text-[#141115] hover:bg-[#FDF7F8]'
+                                }`}
+                            >
+                                <Share2 className="h-3 w-3" /> {inviteOpen ? 'Hide Invite' : 'Invite / WhatsApp'}
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => setCreatingRoom((v) => !v)}
+                            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[10px] font-semibold text-[#8B1E3F] shadow-2xs hover:bg-[#FDF7F8]"
+                        >
+                            <Plus className="h-3 w-3" /> New Room
+                        </button>
+                    </div>
                 </div>
 
                 {creatingRoom && (
@@ -788,7 +805,7 @@ export default function ShowroomChatDock({
                     })}
                 </div>
 
-                {activeRoom && (
+                {activeRoom && inviteOpen && (
                     <div className="space-y-1.5 rounded-2xl border border-[#E7DED1] bg-white p-2 text-[10px]">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <span className="font-semibold text-[#6B6168]">
@@ -1261,7 +1278,7 @@ export default function ShowroomChatDock({
 
             {/* Quick Interactive Conversation Starters */}
             {activeRoom && (
-                <div className="flex gap-1.5 overflow-x-auto border-t border-[#F4EDE2] bg-[#FCF9F4] px-3 py-1.5">
+                <div className="hidden gap-1.5 overflow-x-auto border-t border-[#F4EDE2] bg-[#FCF9F4] px-3 py-1.5 sm:flex">
                     {[
                         '👀 Which shade suits me better?',
                         '💍 Good for wedding / reception?',
@@ -1281,7 +1298,7 @@ export default function ShowroomChatDock({
                 </div>
             )}
 
-            <div className="space-y-1.5 border-t border-[#E7DED1] bg-white p-2.5">
+            <div className="space-y-1.5 border-t border-[#E7DED1] bg-white p-2 sm:p-2.5">
                 {replyTarget && (
                     <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E7DED1] bg-[#FAF7F2] px-2.5 py-1 text-[10px]">
                         <span className="truncate text-[#4F474C]">
@@ -1297,10 +1314,10 @@ export default function ShowroomChatDock({
                         </button>
                     </div>
                 )}
-                {/* 1-Tap Quick Vote Strip (Included in Live Vote Chart & AI Summary) */}
+                {/* 1-Tap Quick Vote Strip (Single Compact Row on Mobile) */}
                 {activeRoom && (
-                    <div className="flex flex-wrap items-center gap-1">
-                        <span className="mr-0.5 text-[10px] font-bold text-[#6B6168]">Your Vote:</span>
+                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                        <span className="shrink-0 text-[10px] font-bold text-[#6B6168]">Vote:</span>
                         {(
                             [
                                 { key: 'love' as const, label: '❤️ Love' },
@@ -1314,14 +1331,14 @@ export default function ShowroomChatDock({
                                 type="button"
                                 disabled={circleSending}
                                 onClick={() => void sendCircleQuickVote(v.key)}
-                                className="rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-0.5 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F] hover:bg-[#FDF7F8] disabled:opacity-50"
+                                className="shrink-0 rounded-full border border-[#DFD4C5] bg-[#FAF7F2] px-2 py-0.5 text-[10px] font-semibold text-[#141115] hover:border-[#8B1E3F] hover:bg-[#FDF7F8] disabled:opacity-50"
                             >
                                 {v.label}
                             </button>
                         ))}
                     </div>
                 )}
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto">
                     <select
                         value={voiceLocale}
                         onChange={(e) => setVoiceLocale(e.target.value as typeof voiceLocale)}
@@ -1378,105 +1395,118 @@ export default function ShowroomChatDock({
 
     return (
         <div
-            className={`fixed right-2 bottom-2 left-2 z-50 flex max-h-[calc(100vh-1rem)] flex-col overflow-hidden rounded-3xl border border-white/85 bg-[#F7F3EC] shadow-2xl transition-all sm:right-4 sm:bottom-4 sm:left-auto ${
-                expandedView ? 'h-[82vh]' : 'h-[76vh] sm:h-[560px]'
-            } ${
-                allowDual && dualView
-                    ? expandedView
-                        ? 'sm:w-[960px]'
-                        : 'sm:w-[760px]'
-                    : expandedView
-                      ? 'sm:w-[540px]'
-                      : 'sm:w-[400px]'
-            }`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Showroom chats"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs sm:p-4"
         >
-            {/* Unified Dual Chat Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-[#E7DED1] bg-[#141115] px-4 py-2.5 text-white">
-                <div className="flex items-center gap-1.5">
-                    {!(allowDual && dualView) ? (
-                        <div className="inline-flex rounded-full bg-white/10 p-0.5 text-[11px] font-semibold">
-                            {canFloorChat && (
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('owner')}
-                                    className={`rounded-full px-3 py-1 transition ${
-                                        effectiveTab === 'owner'
-                                            ? 'bg-[#8B1E3F] text-white'
-                                            : 'text-white/75 hover:text-white'
-                                    }`}
-                                >
-                                    1. Owner / Staff
-                                </button>
-                            )}
-                            {canCircleChat && (
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('circle')}
-                                    className={`rounded-full px-3 py-1 transition ${
-                                        effectiveTab === 'circle'
-                                            ? 'bg-[#C89B2B] text-black'
-                                            : 'text-white/75 hover:text-white'
-                                    }`}
-                                >
-                                    2. Family &amp; Side Chat
-                                </button>
-                            )}
-                        </div>
-                    ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F7DF8D]">
-                            <MessageCircle className="h-4 w-4" />
-                            Simultaneous Dual Chat · {visit.customer_code}
-                        </span>
-                    )}
-                </div>
-
-                <div className="flex items-center gap-1">
-                    <button
-                        type="button"
-                        onClick={() => setExpandedView((v) => !v)}
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                            expandedView ? 'bg-[#8B1E3F] text-white' : 'bg-white/10 text-white hover:bg-white/20'
-                        }`}
-                        title={expandedView ? 'Compact chat window' : 'Expand chat window for larger photos'}
-                    >
-                        {expandedView ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                        <span className="hidden sm:inline">{expandedView ? 'Compact' : 'Expand'}</span>
-                    </button>
-                    {allowDual && (
+            <div
+                className={`flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F7F3EC] shadow-2xl transition-all sm:h-[88dvh] sm:max-h-[820px] sm:rounded-3xl sm:border sm:border-white/85 ${
+                    allowDual && dualView
+                        ? expandedView
+                            ? 'sm:max-w-6xl'
+                            : 'sm:max-w-5xl'
+                        : expandedView
+                          ? 'sm:max-w-3xl'
+                          : 'sm:max-w-2xl'
+                }`}
+            >
+                {/* Unified Full-Screen / Spacious Chat Header */}
+                <div className="flex items-center justify-between gap-2 border-b border-[#E7DED1] bg-[#141115] px-3 py-2.5 text-white sm:px-4">
+                    <div className="flex min-w-0 items-center gap-2">
                         <button
                             type="button"
-                            onClick={() => setDualView((v) => !v)}
-                            className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex ${
-                                dualView ? 'bg-[#F7DF8D] text-[#141115]' : 'bg-white/10 text-white hover:bg-white/20'
-                            }`}
-                            title="Show both chats simultaneously side-by-side"
+                            onClick={onClose}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 sm:hidden"
+                            aria-label="Back to showroom"
                         >
-                            <Columns2 className="h-3.5 w-3.5" />
-                            {dualView ? 'Single Tab' : 'Both Side-by-Side'}
+                            <ArrowLeft className="h-3.5 w-3.5" /> Back
                         </button>
-                    )}
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="rounded-full p-1 text-white/75 hover:bg-white/10 hover:text-white"
-                        aria-label="Close chat"
-                    >
-                        <X className="h-4 w-4" />
-                    </button>
-                </div>
-            </div>
+                        {!(allowDual && dualView) ? (
+                            <div className="inline-flex rounded-full bg-white/10 p-0.5 text-[11px] font-semibold">
+                                {canFloorChat && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveTab('owner')}
+                                        className={`rounded-full px-2.5 py-1 transition sm:px-3 ${
+                                            effectiveTab === 'owner'
+                                                ? 'bg-[#8B1E3F] text-white'
+                                                : 'text-white/75 hover:text-white'
+                                        }`}
+                                    >
+                                        Staff
+                                    </button>
+                                )}
+                                {canCircleChat && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveTab('circle')}
+                                        className={`rounded-full px-2.5 py-1 transition sm:px-3 ${
+                                            effectiveTab === 'circle'
+                                                ? 'bg-[#C89B2B] text-black'
+                                                : 'text-white/75 hover:text-white'
+                                        }`}
+                                    >
+                                        Family &amp; Circle
+                                    </button>
+                                )}
+                            </div>
+                        ) : (
+                            <span className="inline-flex items-center gap-1.5 truncate text-xs font-bold text-[#F7DF8D]">
+                                <MessageCircle className="h-4 w-4 shrink-0" />
+                                Dual Chat · {visit.customer_code}
+                            </span>
+                        )}
+                    </div>
 
-            {/* Chat Body: Simultaneous Split or Switchable Tabs */}
-            {allowDual && dualView ? (
-                <div className="grid min-h-0 flex-1 divide-x divide-[#E7DED1] sm:grid-cols-2">
-                    {renderOwnerPane()}
-                    {renderCirclePane()}
+                    <div className="flex shrink-0 items-center gap-1">
+                        <button
+                            type="button"
+                            onClick={() => setExpandedView((v) => !v)}
+                            className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:inline-flex ${
+                                expandedView ? 'bg-[#8B1E3F] text-white' : 'bg-white/10 text-white hover:bg-white/20'
+                            }`}
+                            title={expandedView ? 'Standard width' : 'Wider chat window'}
+                        >
+                            {expandedView ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                            <span>{expandedView ? 'Compact' : 'Wider'}</span>
+                        </button>
+                        {allowDual && (
+                            <button
+                                type="button"
+                                onClick={() => setDualView((v) => !v)}
+                                className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold md:inline-flex ${
+                                    dualView ? 'bg-[#F7DF8D] text-[#141115]' : 'bg-white/10 text-white hover:bg-white/20'
+                                }`}
+                                title="Show both chats simultaneously side-by-side"
+                            >
+                                <Columns2 className="h-3.5 w-3.5" />
+                                {dualView ? 'Single Tab' : 'Side-by-Side'}
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="rounded-full p-1.5 text-white/80 hover:bg-white/10 hover:text-white"
+                            aria-label="Close chat"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
                 </div>
-            ) : effectiveTab === 'owner' ? (
-                renderOwnerPane()
-            ) : (
-                renderCirclePane()
-            )}
+
+                {/* Chat Body: Full-Height Spacious Stream */}
+                {allowDual && dualView ? (
+                    <div className="grid min-h-0 flex-1 divide-x divide-[#E7DED1] md:grid-cols-2">
+                        {renderOwnerPane()}
+                        {renderCirclePane()}
+                    </div>
+                ) : effectiveTab === 'owner' ? (
+                    renderOwnerPane()
+                ) : (
+                    renderCirclePane()
+                )}
+            </div>
         </div>
     );
 }

@@ -589,6 +589,13 @@ export default function Catalogue({
                                 setPreferredChatTab('circle');
                                 setPreferredRoomType(roomType);
                                 setChatFocusKey((k) => k + 1);
+                            }
+                        }}
+                        onOpenChat={(roomType) => {
+                            if (familyChatEnabled) {
+                                setPreferredChatTab('circle');
+                                setPreferredRoomType(roomType);
+                                setChatFocusKey((k) => k + 1);
                                 setChatOpen(true);
                             }
                         }}
@@ -644,6 +651,31 @@ export default function Catalogue({
                             >
                                 <Camera className="h-3.5 w-3.5 text-[#8B1E3F]" />
                                 {snapOpen ? 'Close Rack Upload' : 'Try Unlisted Rack Piece'}
+                            </button>
+                        )}
+
+                        {anyChatEnabled && (
+                            <button
+                                type="button"
+                                aria-pressed={chatOpen}
+                                onClick={() => {
+                                    if (!visit) {
+                                        requireOtpFocus(
+                                            'Verify your mobile number via OTP above to open Family & Staff chats.',
+                                        );
+                                        return;
+                                    }
+                                    setChatOpen((v) => !v);
+                                }}
+                                className={chatOpen ? 'nm-btn-primary text-xs' : 'nm-btn text-xs'}
+                            >
+                                <MessageCircle className="h-3.5 w-3.5 text-[#8B1E3F]" />
+                                {chatOpen ? 'Close Chats' : 'Open Chats (Family & Staff)'}
+                                {visit && visit.unread_from_salesman > 0 && (
+                                    <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.2 text-[10px] font-extrabold text-[#141115]">
+                                        {visit.unread_from_salesman}
+                                    </span>
+                                )}
                             </button>
                         )}
                     </div>
