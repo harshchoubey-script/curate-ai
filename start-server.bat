@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 
 cd /d "%~dp0"
 title Curate AI - Server Launcher
@@ -33,26 +33,8 @@ if not exist ".env" (
 )
 
 docker info >nul 2>&1
-if errorlevel 1 (
-    echo [Docker] Docker Desktop is not running yet. Launching Docker Desktop...
-    if exist "%ProgramFiles%\Docker\Docker\Docker Desktop.exe" (
-        start "" "%ProgramFiles%\Docker\Docker\Docker Desktop.exe"
-    ) else (
-        echo [ERROR] Could not find Docker Desktop. Please start Docker manually and retry.
-        goto :fail
-    )
-
-    set /a WAIT_COUNT=0
-    :wait_docker
-    timeout /t 3 /nobreak >nul
-    docker info >nul 2>&1
-    if errorlevel 1 (
-        set /a WAIT_COUNT+=1
-        if %WAIT_COUNT% LSS 30 goto :wait_docker
-        echo [ERROR] Timed out waiting for Docker Engine to start.
-        goto :fail
-    )
-)
+if errorlevel 1 call :start_docker
+if errorlevel 1 goto :fail
 
 echo [1/3] Starting containers (app, nginx, postgres, redis, queue, reverb, scheduler)...
 if "%DO_BUILD%"=="1" (
@@ -67,7 +49,7 @@ if errorlevel 1 (
 
 echo.
 echo [2/3] Ensuring database migrations are up to date...
-docker compose exec -T app php artisan migrate --force >nul 2>&1
+docker compose exec -T app php artisan migrate --force
 
 echo.
 echo [3/3] Checking service health...
@@ -90,6 +72,24 @@ if "%NO_OPEN%"=="0" (
 
 if "%NO_PAUSE%"=="0" pause
 exit /b 0
+
+:start_docker
+echo [Docker] Docker Desktop is not running yet. Launching Docker Desktop...
+if exist "%ProgramFiles%\Docker\Docker\Docker Desktop.exe" (
+    start "" "%ProgramFiles%\Docker\Docker\Docker Desktop.exe"
+) else (
+    echo [ERROR] Could not find Docker Desktop. Please start Docker manually and retry.
+    exit /b 1
+)
+set /a WAIT_COUNT=0
+:wait_docker_loop
+timeout /t 3 /nobreak >nul
+docker info >nul 2>&1
+if not errorlevel 1 exit /b 0
+set /a WAIT_COUNT+=1
+if !WAIT_COUNT! LSS 30 goto :wait_docker_loop
+echo [ERROR] Timed out waiting for Docker Engine to start.
+exit /b 1
 
 :fail
 echo.
