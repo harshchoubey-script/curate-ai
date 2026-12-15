@@ -32,7 +32,7 @@ import {
 } from '@/components/GraphicalVoteBoard';
 import VoiceRecorder from '@/components/VoiceRecorder';
 import { initEcho } from '@/lib/echo';
-import { isShopFeatureEnabled, shopRequest, type ShopBrand } from '@/lib/showroom';
+import { brandText, isShopFeatureEnabled, shopRequest, type ShopBrand } from '@/lib/showroom';
 import type { SharedPageProps } from '@/types/curate';
 
 export interface FloorMessageItem {
@@ -644,14 +644,19 @@ export default function ShowroomChatDock({
     };
 
     const lastFloorMsg = floorMessages[floorMessages.length - 1] ?? null;
+    const accent = shop.brand_colour || '#8B1E3F';
+    const accentContrast = brandText(accent);
 
     const renderChatsList = () => (
         <>
-            {/* WhatsApp Chats List Header */}
-            <div className="flex items-center justify-between bg-[#075E54] px-4 py-3 text-white">
+            {/* Chats List Header matched to Showroom Theme */}
+            <div
+                className="flex items-center justify-between px-4 py-3"
+                style={{ backgroundColor: accent, color: accentContrast }}
+            >
                 <div>
                     <h2 className="text-base font-bold tracking-tight">Chats</h2>
-                    <p className="text-[11px] text-white/75">
+                    <p className="text-[11px] opacity-80">
                         {shop.name} · Pass {visit.customer_code}
                     </p>
                 </div>
@@ -660,7 +665,7 @@ export default function ShowroomChatDock({
                         <button
                             type="button"
                             onClick={() => setCreatingRoom((v) => !v)}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/15"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/15"
                             title="New family or friend chat"
                             aria-label="New chat room"
                         >
@@ -670,7 +675,7 @@ export default function ShowroomChatDock({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/15"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/15"
                         aria-label="Close chats"
                     >
                         <X className="h-5 w-5" />
@@ -681,7 +686,7 @@ export default function ShowroomChatDock({
             {creatingRoom && (
                 <form
                     onSubmit={handleCreateRoom}
-                    className="flex flex-wrap gap-2 border-b border-[#E5E7EB] bg-[#F0F2F5] p-3"
+                    className="flex flex-wrap gap-2 border-b border-[#E7DED1] bg-[#FAF7F2] p-3"
                 >
                     <input
                         type="text"
@@ -689,46 +694,50 @@ export default function ShowroomChatDock({
                         value={newRoomName}
                         onChange={(e) => setNewRoomName(e.target.value)}
                         placeholder="Chat name (e.g. Didi Private)"
-                        className="min-w-[140px] flex-1 rounded-full bg-white px-3.5 py-2 text-xs text-[#111B21] focus:outline-none"
+                        className="min-w-[140px] flex-1 rounded-full border border-[#DFD4C5] bg-white px-3.5 py-2 text-xs text-[#141115] focus:outline-none"
                     />
                     <select
                         value={newRoomType}
                         onChange={(e) => setNewRoomType(e.target.value as 'group' | 'direct')}
-                        className="rounded-full bg-white px-3 py-2 text-xs text-[#111B21]"
+                        className="rounded-full border border-[#DFD4C5] bg-white px-3 py-2 text-xs text-[#141115]"
                     >
                         <option value="group">Group</option>
                         <option value="direct">1-on-1</option>
                     </select>
                     <button
                         type="submit"
-                        className="rounded-full bg-[#075E54] px-4 py-2 text-xs font-bold text-white"
+                        className="rounded-full px-4 py-2 text-xs font-bold"
+                        style={{ backgroundColor: accent, color: accentContrast }}
                     >
                         Create
                     </button>
                 </form>
             )}
 
-            {/* Simple WhatsApp Conversation List */}
-            <div className="flex-1 divide-y divide-[#F0F2F5] overflow-y-auto bg-white">
+            {/* Simple Showroom Conversation List */}
+            <div className="flex-1 divide-y divide-[#E7DED1] overflow-y-auto bg-[#F8F4EE]">
                 {canFloorChat && (
                     <button
                         type="button"
                         onClick={openFloorThread}
-                        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-[#F5F6F6] active:bg-[#EBECEE]"
+                        className="flex w-full items-center gap-3 bg-white/75 px-4 py-3.5 text-left transition hover:bg-white active:bg-[#EFE8DC]"
                     >
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#8B1E3F] text-white">
+                        <div
+                            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full shadow-xs"
+                            style={{ backgroundColor: accent, color: accentContrast }}
+                        >
                             <Store className="h-5 w-5" />
                         </div>
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-sm font-bold text-[#111B21]">
+                                <span className="truncate text-sm font-bold text-[#141115]">
                                     Showroom Owner / Staff
                                 </span>
-                                <span className="shrink-0 text-[11px] text-[#667781]">
+                                <span className="shrink-0 text-[11px] text-[#6B6168]">
                                     {lastFloorMsg?.created_at ? formatChatClock(lastFloorMsg.created_at) : 'Live'}
                                 </span>
                             </div>
-                            <p className="mt-0.5 truncate text-xs text-[#667781]">
+                            <p className="mt-0.5 truncate text-xs text-[#6B6168]">
                                 {lastFloorMsg
                                     ? `${lastFloorMsg.sender_label}: ${lastFloorMsg.body}`
                                     : 'Ask for trial cabin, shades, or rack pieces'}
@@ -745,11 +754,13 @@ export default function ShowroomChatDock({
                                 key={room.id}
                                 type="button"
                                 onClick={() => openCircleThread(room.id)}
-                                className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-[#F5F6F6] active:bg-[#EBECEE]"
+                                className="flex w-full items-center gap-3 bg-white/75 px-4 py-3.5 text-left transition hover:bg-white active:bg-[#EFE8DC]"
                             >
                                 <div
-                                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white ${
-                                        room.room_type === 'group' ? 'bg-[#00A884]' : 'bg-[#3B4A54]'
+                                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full shadow-xs ${
+                                        room.room_type === 'group'
+                                            ? 'bg-[#C89B2B] text-[#141115]'
+                                            : 'bg-[#141115] text-[#F7DF8D]'
                                     }`}
                                 >
                                     {room.room_type === 'group' ? (
@@ -760,19 +771,19 @@ export default function ShowroomChatDock({
                                 </div>
                                 <div className="min-w-0 flex-1">
                                     <div className="flex items-center justify-between gap-2">
-                                        <span className="truncate text-sm font-bold text-[#111B21]">{room.name}</span>
-                                        <span className="shrink-0 text-[11px] text-[#667781]">
+                                        <span className="truncate text-sm font-bold text-[#141115]">{room.name}</span>
+                                        <span className="shrink-0 text-[11px] text-[#6B6168]">
                                             {lastMsg?.created_at ? formatChatClock(lastMsg.created_at) : ''}
                                         </span>
                                     </div>
                                     <div className="mt-0.5 flex items-center justify-between gap-2">
-                                        <p className="truncate text-xs text-[#667781]">
+                                        <p className="truncate text-xs text-[#6B6168]">
                                             {lastMsg
                                                 ? `${lastMsg.sender_name}: ${lastMsg.body}`
                                                 : 'Tap to chat or send WhatsApp invite link'}
                                         </p>
                                         {room.participants.length > 0 && (
-                                            <span className="shrink-0 rounded-full bg-[#E7FCEB] px-2 py-0.5 text-[10px] font-bold text-[#008069]">
+                                            <span className="shrink-0 rounded-full bg-[#F5EBD6] px-2 py-0.5 text-[10px] font-bold text-[#6F5010]">
                                                 {room.participants.length}
                                             </span>
                                         )}
@@ -783,7 +794,7 @@ export default function ShowroomChatDock({
                     })}
 
                 {circleLoading && rooms.length === 0 && (
-                    <p className="px-4 py-6 text-center text-xs text-[#667781]">Loading chats…</p>
+                    <p className="px-4 py-6 text-center text-xs text-[#6B6168]">Loading chats…</p>
                 )}
             </div>
         </>
@@ -804,8 +815,11 @@ export default function ShowroomChatDock({
 
         return (
             <>
-                {/* ONE Single Clean WhatsApp Header */}
-                <div className="relative flex items-center justify-between gap-2 bg-[#075E54] px-2 py-2.5 text-white sm:px-3">
+                {/* ONE Single Clean Showroom Header */}
+                <div
+                    className="relative flex items-center justify-between gap-2 px-2 py-2.5 sm:px-3"
+                    style={{ backgroundColor: accent, color: accentContrast }}
+                >
                     <div className="flex min-w-0 items-center gap-2">
                         <button
                             type="button"
@@ -815,18 +829,18 @@ export default function ShowroomChatDock({
                                 setInviteOpen(false);
                                 setAttachOpen(false);
                             }}
-                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-white/15"
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-black/15"
                             aria-label="Back to chats list"
                         >
                             <ArrowLeft className="h-5 w-5" />
                         </button>
                         <div
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white ${
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
                                 isOwnerThread
-                                    ? 'bg-[#8B1E3F]'
+                                    ? 'bg-white/20'
                                     : activeRoom?.room_type === 'group'
-                                      ? 'bg-[#00A884]'
-                                      : 'bg-[#3B4A54]'
+                                      ? 'bg-[#C89B2B] text-[#141115]'
+                                      : 'bg-[#141115] text-[#F7DF8D]'
                             }`}
                         >
                             {isOwnerThread ? (
@@ -839,7 +853,7 @@ export default function ShowroomChatDock({
                         </div>
                         <div className="min-w-0">
                             <p className="truncate text-sm font-bold leading-tight">{threadTitle}</p>
-                            <p className="truncate text-[11px] text-white/75">{threadSub}</p>
+                            <p className="truncate text-[11px] opacity-80">{threadSub}</p>
                         </div>
                     </div>
 
@@ -851,8 +865,8 @@ export default function ShowroomChatDock({
                                     setInviteOpen((v) => !v);
                                     setMenuOpen(false);
                                 }}
-                                className={`inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15 ${
-                                    inviteOpen ? 'bg-white/20' : ''
+                                className={`inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/15 ${
+                                    inviteOpen ? 'bg-black/20' : ''
                                 }`}
                                 title="Invite via WhatsApp or Link"
                                 aria-label="Invite via WhatsApp or Link"
@@ -867,8 +881,8 @@ export default function ShowroomChatDock({
                                     setMenuOpen((v) => !v);
                                     setInviteOpen(false);
                                 }}
-                                className={`inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15 ${
-                                    menuOpen ? 'bg-white/20' : ''
+                                className={`inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/15 ${
+                                    menuOpen ? 'bg-black/20' : ''
                                 }`}
                                 title="Summary, Compare & Voice Language"
                                 aria-label="Chat options"
@@ -879,32 +893,32 @@ export default function ShowroomChatDock({
                         <button
                             type="button"
                             onClick={onClose}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/15"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/15"
                             aria-label="Close chat"
                         >
                             <X className="h-4 w-4" />
                         </button>
                     </div>
 
-                    {/* Clean WhatsApp 3-Dot Dropdown */}
+                    {/* Clean Showroom 3-Dot Dropdown */}
                     {menuOpen && !isOwnerThread && activeRoom && (
-                        <div className="absolute top-13 right-2 z-20 w-56 rounded-2xl border border-[#E5E7EB] bg-white py-1.5 text-xs text-[#111B21] shadow-xl">
+                        <div className="absolute top-13 right-2 z-20 w-56 rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] py-1.5 text-xs text-[#141115] shadow-xl">
                             <button
                                 type="button"
                                 disabled={summarizing}
                                 onClick={() => void handleSummarize(activeRoom.id)}
-                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-[#F5F6F6]"
+                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-white"
                             >
-                                <Sparkles className="h-4 w-4 text-[#075E54]" />
+                                <Sparkles className="h-4 w-4 text-[#8B1E3F]" />
                                 {summarizing ? 'Summarizing…' : 'AI Summary (This Room)'}
                             </button>
                             <button
                                 type="button"
                                 disabled={summarizing}
                                 onClick={() => void handleSummarize(undefined)}
-                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-[#F5F6F6]"
+                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-white"
                             >
-                                <Sparkles className="h-4 w-4 text-[#8B1E3F]" />
+                                <Sparkles className="h-4 w-4 text-[#C89B2B]" />
                                 AI Summary (All Rooms)
                             </button>
                             {sessionPreviews.length >= 2 && (
@@ -915,19 +929,19 @@ export default function ShowroomChatDock({
                                         setShareLookOpen(false);
                                         setMenuOpen(false);
                                     }}
-                                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-[#F5F6F6]"
+                                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left font-semibold hover:bg-white"
                                 >
-                                    <Scale className="h-4 w-4 text-[#075E54]" />
+                                    <Scale className="h-4 w-4 text-[#8B1E3F]" />
                                     Compare A vs B Poll
                                 </button>
                             )}
-                            <div className="my-1 border-t border-[#F0F2F5] px-4 py-2">
-                                <label className="block text-[10px] font-bold uppercase text-[#667781]">
+                            <div className="my-1 border-t border-[#E7DED1] px-4 py-2">
+                                <label className="block text-[10px] font-bold uppercase text-[#6B6168]">
                                     Voice Language
                                     <select
                                         value={voiceLocale}
                                         onChange={(e) => setVoiceLocale(e.target.value as typeof voiceLocale)}
-                                        className="mt-1 w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-1 text-xs font-semibold text-[#111B21]"
+                                        className="mt-1 w-full rounded-lg border border-[#DFD4C5] bg-white px-2 py-1 text-xs font-semibold text-[#141115]"
                                     >
                                         <option value="hi">Hindi</option>
                                         <option value="en">English</option>
@@ -945,17 +959,17 @@ export default function ShowroomChatDock({
 
                 {/* Invite Bar (Only shown when Share icon tapped) */}
                 {!isOwnerThread && activeRoom && inviteOpen && (
-                    <div className="space-y-2 border-b border-[#E5E7EB] bg-white px-3.5 py-2.5 text-xs">
+                    <div className="space-y-2 border-b border-[#E7DED1] bg-[#FAF7F2] px-3.5 py-2.5 text-xs">
                         <div className="flex flex-wrap items-center gap-1.5">
                             <button
                                 type="button"
                                 onClick={() => void copyInvite(activeRoom)}
-                                className="inline-flex items-center gap-1 rounded-full border border-[#D1D7DB] bg-[#F8F9FA] px-3 py-1 text-[11px] font-bold text-[#111B21]"
+                                className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-3 py-1 text-[11px] font-bold text-[#141115]"
                             >
                                 {copiedId === activeRoom.id ? (
                                     <Check className="h-3.5 w-3.5 text-emerald-700" />
                                 ) : (
-                                    <Copy className="h-3.5 w-3.5 text-[#075E54]" />
+                                    <Copy className="h-3.5 w-3.5 text-[#8B1E3F]" />
                                 )}
                                 {copiedId === activeRoom.id ? 'Copied' : 'Copy Link'}
                             </button>
@@ -968,7 +982,7 @@ export default function ShowroomChatDock({
                                         `Join my "${activeRoom.name}" chat for ${shop.name}:\n${activeRoom.invite_url}`,
                                     )
                                 }
-                                className="inline-flex items-center gap-1 rounded-full bg-[#25D366] px-3 py-1 text-[11px] font-bold text-white"
+                                className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3 py-1 text-[11px] font-bold text-white"
                             >
                                 <Share2 className="h-3.5 w-3.5" /> WhatsApp
                             </a>
@@ -976,7 +990,7 @@ export default function ShowroomChatDock({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 href={activeRoom.invite_url}
-                                className="inline-flex items-center gap-1 rounded-full bg-[#111B21] px-3 py-1 text-[11px] font-semibold text-white"
+                                className="inline-flex items-center gap-1 rounded-full bg-[#141115] px-3 py-1 text-[11px] font-semibold text-white"
                             >
                                 <ExternalLink className="h-3 w-3" /> Guest Link
                             </a>
@@ -989,7 +1003,7 @@ export default function ShowroomChatDock({
                             onFocus={(e) => e.target.select()}
                             onClick={(e) => e.currentTarget.select()}
                             aria-label="Private room invite URL"
-                            className="w-full rounded-lg border border-[#E5E7EB] bg-[#F8F9FA] px-2.5 py-1 font-mono text-[10px] text-[#54656F] focus:outline-none"
+                            className="w-full rounded-lg border border-[#E7DED1] bg-white px-2.5 py-1 font-mono text-[10px] text-[#4F474C] focus:outline-none"
                         />
                         {activeRoom.participants.length > 0 && (
                             <VoterAvatarChips
@@ -1014,11 +1028,11 @@ export default function ShowroomChatDock({
                     </div>
                 )}
 
-                {/* Spacious WhatsApp Message Feed */}
-                <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#EFEAE2] px-3 py-3">
+                {/* Spacious Showroom Message Feed */}
+                <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#F1ECE3] px-3 py-3">
                     {isOwnerThread ? (
                         floorMessages.length === 0 ? (
-                            <p className="py-12 text-center text-xs text-[#54656F]">
+                            <p className="py-12 text-center text-xs text-[#6B6168]">
                                 Message the showroom owner or salesman for help pulling outfits or shades.
                             </p>
                         ) : (
@@ -1030,18 +1044,23 @@ export default function ShowroomChatDock({
                                     }`}
                                 >
                                     <div
-                                        className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs text-[#111B21] shadow-2xs ${
+                                        className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs shadow-2xs ${
                                             msg.sender_type === 'customer'
-                                                ? 'rounded-tr-xs bg-[#D9FDD3]'
-                                                : 'rounded-tl-xs bg-white'
+                                                ? 'rounded-tr-xs'
+                                                : 'rounded-tl-xs border border-[#E7DED1] bg-white text-[#141115]'
                                         }`}
+                                        style={
+                                            msg.sender_type === 'customer'
+                                                ? { backgroundColor: accent, color: accentContrast }
+                                                : undefined
+                                        }
                                     >
                                         <div className="mb-0.5 flex items-center justify-between gap-3">
-                                            <span className="text-[10px] font-bold text-[#075E54]">
+                                            <span className="text-[10px] font-bold opacity-85">
                                                 {msg.sender_label}
                                             </span>
                                             {msg.created_at && (
-                                                <span className="text-[9px] text-[#667781]">
+                                                <span className="text-[9px] opacity-65">
                                                     {formatChatClock(msg.created_at)}
                                                 </span>
                                             )}
@@ -1086,8 +1105,8 @@ export default function ShowroomChatDock({
                             ))
                         )
                     ) : !activeRoom || activeRoom.messages.length === 0 ? (
-                        <div className="mx-auto my-8 max-w-xs rounded-2xl bg-white/90 p-4 text-center text-xs text-[#54656F] shadow-2xs">
-                            <p className="font-bold text-[#111B21]">Say hi in {activeRoom?.name || 'your chat'}!</p>
+                        <div className="mx-auto my-8 max-w-xs rounded-2xl border border-[#E7DED1] bg-[#FAF7F2] p-4 text-center text-xs text-[#6B6168] shadow-2xs">
+                            <p className="font-bold text-[#141115]">Say hi in {activeRoom?.name || 'your chat'}!</p>
                             <p className="mt-1">
                                 Tap the share icon at the top to send your private WhatsApp invite link.
                             </p>
@@ -1101,26 +1120,31 @@ export default function ShowroomChatDock({
                                 }`}
                             >
                                 <div
-                                    className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs text-[#111B21] shadow-2xs ${
+                                    className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs shadow-2xs ${
                                         msg.sender_type === 'customer'
-                                            ? 'rounded-tr-xs bg-[#D9FDD3]'
-                                            : 'rounded-tl-xs bg-white'
+                                            ? 'rounded-tr-xs'
+                                            : 'rounded-tl-xs border border-[#E7DED1] bg-white text-[#141115]'
                                     }`}
+                                    style={
+                                        msg.sender_type === 'customer'
+                                            ? { backgroundColor: accent, color: accentContrast }
+                                            : undefined
+                                    }
                                 >
                                     <div className="mb-0.5 flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-1.5">
-                                            <span className="text-[10px] font-bold text-[#075E54]">
+                                            <span className="text-[10px] font-bold opacity-90">
                                                 {msg.sender_name}
                                             </span>
                                             {msg.vote_value && (
-                                                <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#111B21]">
+                                                <span className="rounded-full bg-[#F7DF8D] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#141115]">
                                                     {msg.vote_value}
                                                 </span>
                                             )}
                                         </div>
                                         <div className="flex items-center gap-1.5">
                                             {msg.created_at && (
-                                                <span className="text-[9px] text-[#667781]">
+                                                <span className="text-[9px] opacity-65">
                                                     {formatChatClock(msg.created_at)}
                                                 </span>
                                             )}
@@ -1132,7 +1156,7 @@ export default function ShowroomChatDock({
                                                         snippet: (msg.body || 'Shared look').slice(0, 48),
                                                     })
                                                 }
-                                                className="inline-flex items-center gap-0.5 rounded-full px-1 text-[9px] font-semibold text-[#54656F] hover:text-[#111B21]"
+                                                className="inline-flex items-center gap-0.5 rounded-full px-1 text-[9px] font-semibold opacity-75 hover:opacity-100"
                                             >
                                                 <CornerUpLeft className="h-2.5 w-2.5" />
                                             </button>
@@ -1178,11 +1202,15 @@ export default function ShowroomChatDock({
                                                     key={em}
                                                     type="button"
                                                     onClick={() => void handleReact(msg.id, em)}
-                                                    className="rounded-full bg-black/5 px-1.5 py-0.5 text-[10px] text-[#111B21] hover:bg-black/10"
+                                                    className={`rounded-full px-1.5 py-0.5 text-[10px] transition ${
+                                                        msg.sender_type === 'customer'
+                                                            ? 'bg-black/15 hover:bg-black/25'
+                                                            : 'bg-[#FAF7F2] text-[#4F474C] hover:bg-[#EFE6D8]'
+                                                    }`}
                                                 >
                                                     {em} {count > 0 ? count : ''}
                                                     {reactors.length > 0 && (
-                                                        <span className="ml-0.5 text-[9px] text-[#54656F]">
+                                                        <span className="ml-0.5 text-[9px] opacity-80">
                                                             ({reactors.slice(0, 2).join(', ')})
                                                         </span>
                                                     )}
@@ -1241,13 +1269,13 @@ export default function ShowroomChatDock({
 
                 {/* On-demand Attachment / Tools Tray (+ button above composer) */}
                 {!isOwnerThread && shareLookOpen && (
-                    <div className="space-y-2 border-t border-[#E5E7EB] bg-white p-2.5 text-xs">
+                    <div className="space-y-2 border-t border-[#E7DED1] bg-[#FAF7F2] p-2.5 text-xs">
                         <div className="flex items-center justify-between">
-                            <span className="font-bold text-[#075E54]">Tap Look to Send</span>
+                            <span className="font-bold text-[#8B1E3F]">Tap Look to Send</span>
                             <button
                                 type="button"
                                 onClick={() => setShareLookOpen(false)}
-                                className="text-[11px] font-semibold text-[#54656F]"
+                                className="text-[11px] font-semibold text-[#6B6168]"
                             >
                                 Close
                             </button>
@@ -1265,12 +1293,12 @@ export default function ShowroomChatDock({
                                             { productCode: sp.product_code, previewId: sp.id },
                                         )
                                     }
-                                    className="w-20 shrink-0 overflow-hidden rounded-xl border border-[#E5E7EB] bg-white p-1 text-left"
+                                    className="w-20 shrink-0 overflow-hidden rounded-xl border border-[#DFD4C5] bg-white p-1 text-left"
                                 >
                                     <img
                                         src={sp.image_url}
                                         alt={sp.product_name}
-                                        className="h-14 w-full rounded-lg bg-[#111B21] object-contain"
+                                        className="h-14 w-full rounded-lg bg-[#141115] object-contain"
                                     />
                                     <p className="mt-1 truncate text-[10px] font-bold">{sp.product_code}</p>
                                 </button>
@@ -1282,14 +1310,14 @@ export default function ShowroomChatDock({
                 {!isOwnerThread && comparingOpen && (
                     <form
                         onSubmit={sendComparisonPoll}
-                        className="space-y-2 border-t border-[#E5E7EB] bg-white p-2.5 text-xs"
+                        className="space-y-2 border-t border-[#E7DED1] bg-[#FAF7F2] p-2.5 text-xs"
                     >
                         <div className="flex items-center justify-between">
-                            <span className="font-bold text-[#075E54]">Pick 2–4 Looks to Compare</span>
+                            <span className="font-bold text-[#8B1E3F]">Pick 2–4 Looks to Compare</span>
                             <button
                                 type="button"
                                 onClick={() => setComparingOpen(false)}
-                                className="text-[11px] font-semibold text-[#54656F]"
+                                className="text-[11px] font-semibold text-[#6B6168]"
                             >
                                 Close
                             </button>
@@ -1310,14 +1338,14 @@ export default function ShowroomChatDock({
                                                       : prev,
                                             )
                                         }
-                                        className={`w-20 shrink-0 overflow-hidden rounded-xl border p-1 text-left ${
-                                            checked ? 'border-[#075E54] ring-2 ring-[#075E54]' : 'border-[#E5E7EB]'
+                                        className={`w-20 shrink-0 overflow-hidden rounded-xl border bg-white p-1 text-left ${
+                                            checked ? 'border-[#8B1E3F] ring-2 ring-[#8B1E3F]' : 'border-[#DFD4C5]'
                                         }`}
                                     >
                                         <img
                                             src={sp.image_url}
                                             alt={sp.product_name}
-                                            className="h-14 w-full rounded-lg bg-[#111B21] object-contain"
+                                            className="h-14 w-full rounded-lg bg-[#141115] object-contain"
                                         />
                                         <p className="mt-1 truncate text-[10px] font-bold">{sp.product_code}</p>
                                     </button>
@@ -1330,12 +1358,13 @@ export default function ShowroomChatDock({
                                 value={compareTitle}
                                 onChange={(e) => setCompareTitle(e.target.value)}
                                 placeholder="Poll question (e.g. Option A or B?)"
-                                className="flex-1 rounded-full border border-[#D1D7DB] px-3 py-1 text-[11px]"
+                                className="flex-1 rounded-full border border-[#DFD4C5] bg-white px-3 py-1 text-[11px]"
                             />
                             <button
                                 type="submit"
                                 disabled={circleSending || selectedCompareIds.length < 2}
-                                className="rounded-full bg-[#075E54] px-3 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                                className="rounded-full px-3 py-1 text-[11px] font-bold disabled:opacity-50"
+                                style={{ backgroundColor: accent, color: accentContrast }}
                             >
                                 Send ({selectedCompareIds.length})
                             </button>
@@ -1344,13 +1373,13 @@ export default function ShowroomChatDock({
                 )}
 
                 {attachOpen && (
-                    <div className="space-y-2 border-t border-[#E5E7EB] bg-white px-3 py-2.5 text-xs">
+                    <div className="space-y-2 border-t border-[#E7DED1] bg-[#FAF7F2] px-3 py-2.5 text-xs">
                         <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-bold text-[#54656F]">Quick Actions</span>
+                            <span className="text-[11px] font-bold text-[#6B6168]">Quick Actions</span>
                             <button
                                 type="button"
                                 onClick={() => setAttachOpen(false)}
-                                className="text-[11px] font-semibold text-[#54656F]"
+                                className="text-[11px] font-semibold text-[#6B6168]"
                             >
                                 Close
                             </button>
@@ -1369,7 +1398,7 @@ export default function ShowroomChatDock({
                                         key={chip}
                                         type="button"
                                         onClick={() => void sendFloorMessage(chip)}
-                                        className="rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1 text-[11px] font-semibold text-[#111B21]"
+                                        className="rounded-full border border-[#DFD4C5] bg-white px-3 py-1 text-[11px] font-semibold text-[#141115]"
                                     >
                                         {chip}
                                     </button>
@@ -1391,7 +1420,7 @@ export default function ShowroomChatDock({
                                             type="button"
                                             disabled={circleSending}
                                             onClick={() => void sendCircleQuickVote(v.key)}
-                                            className="rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1 text-[11px] font-semibold text-[#111B21]"
+                                            className="rounded-full border border-[#DFD4C5] bg-white px-3 py-1 text-[11px] font-semibold text-[#141115]"
                                         >
                                             {v.label}
                                         </button>
@@ -1406,7 +1435,7 @@ export default function ShowroomChatDock({
                                                 setComparingOpen(false);
                                                 setAttachOpen(false);
                                             }}
-                                            className="inline-flex items-center gap-1 rounded-full bg-[#E7FCEB] px-3 py-1 text-[11px] font-bold text-[#008069]"
+                                            className="inline-flex items-center gap-1 rounded-full bg-[#F5EBD6] px-3 py-1 text-[11px] font-bold text-[#6F5010]"
                                         >
                                             <ImagePlus className="h-3.5 w-3.5" /> Share Look ({sessionPreviews.length})
                                         </button>
@@ -1419,7 +1448,7 @@ export default function ShowroomChatDock({
                                                 setShareLookOpen(false);
                                                 setAttachOpen(false);
                                             }}
-                                            className="inline-flex items-center gap-1 rounded-full bg-[#F0F2F5] px-3 py-1 text-[11px] font-bold text-[#111B21]"
+                                            className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-3 py-1 text-[11px] font-bold text-[#141115]"
                                         >
                                             <Scale className="h-3.5 w-3.5" /> Compare Looks
                                         </button>
@@ -1434,7 +1463,7 @@ export default function ShowroomChatDock({
                                                     true,
                                                 )
                                             }
-                                            className="inline-flex items-center gap-1 rounded-full bg-[#F0F2F5] px-3 py-1 text-[11px] font-bold text-[#111B21]"
+                                            className="inline-flex items-center gap-1 rounded-full border border-[#DFD4C5] bg-white px-3 py-1 text-[11px] font-bold text-[#141115]"
                                         >
                                             <Share2 className="h-3.5 w-3.5" /> Drop Current Outfit
                                         </button>
@@ -1446,22 +1475,22 @@ export default function ShowroomChatDock({
                 )}
 
                 {replyTarget && !isOwnerThread && (
-                    <div className="flex items-center justify-between gap-2 border-t border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1.5 text-[11px]">
-                        <span className="truncate text-[#54656F]">
-                            <strong className="text-[#075E54]">Replying to {replyTarget.sender}:</strong>{' '}
+                    <div className="flex items-center justify-between gap-2 border-t border-[#E7DED1] bg-[#FAF7F2] px-3 py-1.5 text-[11px]">
+                        <span className="truncate text-[#4F474C]">
+                            <strong className="text-[#8B1E3F]">Replying to {replyTarget.sender}:</strong>{' '}
                             {replyTarget.snippet}
                         </span>
                         <button
                             type="button"
                             onClick={() => setReplyTarget(null)}
-                            className="font-bold text-[#54656F]"
+                            className="font-bold text-[#6B6168]"
                         >
                             ✕
                         </button>
                     </div>
                 )}
 
-                {/* ONE Single Clean WhatsApp Composer Bar */}
+                {/* ONE Single Clean Showroom Composer Bar */}
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
@@ -1471,14 +1500,13 @@ export default function ShowroomChatDock({
                             void sendCircleMessage(circleInput, false);
                         }
                     }}
-                    className="flex flex-wrap items-center gap-2 bg-[#F0F2F5] px-2.5 py-2"
+                    className="flex flex-wrap items-center gap-2 border-t border-[#E7DED1] bg-[#FAF7F2] px-2.5 py-2"
                 >
                     <button
                         type="button"
                         onClick={() => setAttachOpen((v) => !v)}
-                        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
-                            attachOpen ? 'bg-[#075E54] text-white' : 'text-[#54656F] hover:bg-black/5'
-                        }`}
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DFD4C5] bg-white text-[#4F474C] transition hover:text-[#141115]"
+                        style={attachOpen ? { backgroundColor: accent, color: accentContrast, borderColor: accent } : undefined}
                         title="More chat actions (looks, votes, compare)"
                         aria-label="Chat attachments and quick actions"
                     >
@@ -1492,14 +1520,15 @@ export default function ShowroomChatDock({
                             isOwnerThread ? setFloorInput(e.target.value) : setCircleInput(e.target.value)
                         }
                         placeholder="Message"
-                        className="min-w-[140px] flex-1 rounded-full bg-white px-4 py-2 text-sm text-[#111B21] shadow-2xs focus:outline-none"
+                        className="min-w-[140px] flex-1 rounded-full border border-[#DFD4C5] bg-white px-4 py-2 text-sm text-[#141115] shadow-2xs focus:outline-none"
                     />
 
                     {isOwnerThread ? (
                         <button
                             type="submit"
                             disabled={floorSending || !floorInput.trim()}
-                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs disabled:opacity-45"
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-xs disabled:opacity-45"
+                            style={{ backgroundColor: accent, color: accentContrast }}
                             aria-label="Send message"
                         >
                             <Send className="h-4 w-4" />
@@ -1508,7 +1537,8 @@ export default function ShowroomChatDock({
                         <button
                             type="submit"
                             disabled={circleSending || !activeRoom}
-                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-xs disabled:opacity-45"
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-xs disabled:opacity-45"
+                            style={{ backgroundColor: accent, color: accentContrast }}
                             aria-label="Send message"
                         >
                             <Send className="h-4 w-4" />
@@ -1516,6 +1546,7 @@ export default function ShowroomChatDock({
                     ) : (
                         <VoiceRecorder
                             compact
+                            accentColor={accent}
                             onSendVoice={(blob, secs) => void sendCircleVoice(blob, secs)}
                             disabled={circleSending || !activeRoom}
                             label="Record voice note"
@@ -1533,7 +1564,7 @@ export default function ShowroomChatDock({
             aria-label="Showroom chats"
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
         >
-            <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#EFEAE2] shadow-2xl sm:h-[86dvh] sm:max-h-[780px] sm:max-w-[440px] sm:rounded-3xl">
+            <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F1ECE3] shadow-2xl sm:h-[86dvh] sm:max-h-[780px] sm:max-w-[440px] sm:rounded-3xl sm:border sm:border-white/75">
                 {screen === 'list' ? renderChatsList() : renderThreadView()}
             </div>
         </div>
